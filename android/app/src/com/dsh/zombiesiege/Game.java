@@ -22,13 +22,33 @@ public class Game {
     public static final int MODE_OVER = 2;
 
     // ---- 数值 ----
-    private static final float HERO_R = 10f;
-    private static final float HERO_SPEED = 132f;
-    private static final float HERO_HP = 100f;
-    private static final float HERO_DMG = 10f;
-    private static final float HERO_RATE = 0.28f;
-    private static final float HERO_RANGE = 160f;
-    private static final float HERO_RESPAWN = 3f;
+    // 战士（近战，血厚）与弓箭手（远程，血薄）会自动寻路迎敌
+    public static final int UNIT_WARRIOR = 0;
+    public static final int UNIT_ARCHER = 1;
+
+    private static final float WARRIOR_R = 9f;
+    private static final float WARRIOR_SPEED = 80f;
+    private static final float WARRIOR_HP = 140f;
+    private static final float WARRIOR_DMG = 16f;
+    private static final float WARRIOR_RATE = 0.75f;
+    private static final float WARRIOR_RANGE = 34f;
+
+    private static final float ARCHER_R = 8f;
+    private static final float ARCHER_SPEED = 74f;
+    private static final float ARCHER_HP = 72f;
+    private static final float ARCHER_DMG = 10f;
+    private static final float ARCHER_RATE = 0.65f;
+    private static final float ARCHER_RANGE = 190f;
+
+    public static final int MAX_DEFENDERS = 12;
+    private static final float REPATH_INTERVAL = 0.45f;
+
+    // 基地周围 12 个待命点（格子偏移，相对于基地所在格）
+    private static final int[][] UNIT_POSTS = {
+            {0, -2}, {2, 0}, {0, 2}, {-2, 0},
+            {1, -2}, {2, -1}, {1, 2}, {2, 1},
+            {-1, 2}, {-2, 1}, {-1, -2}, {-2, -1}
+    };
 
     private static final float BASE_R = 24f;
     private static final float BASE_HP = 200f;
@@ -132,9 +152,16 @@ public class Game {
         public float pulse, flash;
     }
 
-    public static class Hero {
-        public float x, y, r = HERO_R, hp = HERO_HP, maxHp = HERO_HP;
-        public float cd, dead, aim = -1.5708f, flash;
+    public static class Unit {
+        public int kind;            // UNIT_WARRIOR / UNIT_ARCHER
+        public float x, y, r, hp, maxHp, speed, dmg, rate, range;
+        public float cd, aim, flash;
+        public boolean dead;
+        public int[] path = new int[0];
+        public int pathIdx, pathGoal = -1;
+        public float repathT;
+        public int postCol, postRow;
+        public Zombie target;
     }
 
     public final Random rnd = new Random();
@@ -144,13 +171,13 @@ public class Game {
     public final ArrayList<Farm> farms = new ArrayList<>();
     public final ArrayList<Site> sites = new ArrayList<>();
     public final ArrayList<Builder> builders = new ArrayList<>();
+    public final ArrayList<Unit> units = new ArrayList<>();
     public final ArrayList<Particle> particles = new ArrayList<>();
     public final ArrayList<FloatText> texts = new ArrayList<>();
     public final ArrayList<Tracer> tracers = new ArrayList<>();
     private final ArrayList<float[]> queue = new ArrayList<>(); // {type, hpMul, spMul, delay}
 
     public Base base = new Base();
-    public Hero hero = new Hero();
 
     public int mode = MODE_MENU;
     public float scrap = 18f;
@@ -166,6 +193,7 @@ public class Game {
     private float spawnAcc;
     private float spawnRate;
     public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 农田 / 2 路障
+    private int spawnCounter = 0;
     public float shake;
 
     public interface Listener {
@@ -180,17 +208,14 @@ public class Game {
 
     public void reset() {
         base = new Base();
-        hero = new Hero();
-        hero.x = base.x + 34f;
-        hero.y = base.y + 30f;
         zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
-        sites.clear(); builders.clear();
+        sites.clear(); builders.clear(); units.clear();
         particles.clear(); texts.clear(); tracers.clear(); queue.clear();
         scrap = 18f; kills = 0; score = 0; day = 1;
         population = START_POP; food = START_FOOD; starveT = 0f;
         overTitle = "基地陷落";
         dayT = 0f; night = false; builderCount = START_BUILDERS; spawnAcc = 0f;
-        buildMode = -1; mode = MODE_MENU; shake = 0f;
+        buildMode = -1; mode = MODE_MENU; shake = 0f; spawnCounter = 0;
         for (int i = 0; i < builderCount; i++) {
             Builder b = new Builder();
             b.x = base.x + rnd(-18f, 18f);
@@ -198,6 +223,11 @@ public class Game {
             b.phase = rnd(0f, 6.28f);
             builders.add(b);
         }
+        // 初始守军：2 战士 + 2 弓手
+        spawnUnit(UNIT_WARRIOR);
+        spawnUnit(UNIT_ARCHER);
+        spawnUnit(UNIT_WARRIOR);
+        spawnUnit(UNIT_ARCHER);
     }
 
     public void start() {
@@ -282,16 +312,35 @@ public class Game {
         }
     }
 
-    private void hurtHero(float dmg) {
-        if (hero.dead > 0) return;
-        hero.hp -= dmg;
-        hero.flash = 1f;
-        burst(hero.x, hero.y, COL_ACCENT, 4);
-        if (hero.hp <= 0) {
-            hero.hp = 0; hero.dead = HERO_RESPAWN;
-            burst(hero.x, hero.y, COL_DANGER, 12);
-            say("英雄阵亡");
+    private void hurtUnit(Unit u, float dmg) {
+        if (u.dead) return;
+        u.hp -= dmg;
+        u.flash = 1f;
+        burst(u.x, u.y, u.kind == UNIT_WARRIOR ? COL_ACCENT : COL_ARCHER, 3);
+        if (u.hp <= 0) {
+            u.hp = 0;
+            u.dead = true;
+            burst(u.x, u.y, COL_DANGER, 8);
+            say(u.kind == UNIT_WARRIOR ? "战士阵亡" : "弓手阵亡");
         }
+    }
+
+    public int warriorCount() {
+        int n = 0;
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (!u.dead && u.kind == UNIT_WARRIOR) n++;
+        }
+        return n;
+    }
+
+    public int archerCount() {
+        int n = 0;
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (!u.dead && u.kind == UNIT_ARCHER) n++;
+        }
+        return n;
     }
 
     private void damageBase(float dmg) {
@@ -346,9 +395,10 @@ public class Game {
         scrap += dt * (SCRAP_RATE + population * SCRAP_PER_POP);
         updateFood(dt);
         updateDay(dt);
-        updateHero(dt);
+        updateUnits(dt);
         updateBuilders(dt);
         updateZombies(dt);
+        cleanupUnits();
         updateSites(dt);
         updateTurrets(dt);
         updateEffects(dt);
@@ -439,6 +489,24 @@ public class Game {
                 builders.add(b);
             }
         }
+        // 天亮补齐守军，存活者恢复生命
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (!u.dead) {
+                u.hp = u.maxHp;
+                u.path = new int[0];
+                u.pathIdx = 0;
+                u.pathGoal = -1;
+            }
+        }
+        cleanupUnits();
+        int nextDay = day + 1;
+        int targetDefenders = Math.min(MAX_DEFENDERS, 3 + nextDay);
+        int guard = 0;
+        while (units.size() < targetDefenders && guard++ < MAX_DEFENDERS) {
+            int kind = warriorCount() <= archerCount() ? UNIT_WARRIOR : UNIT_ARCHER;
+            spawnUnit(kind);
+        }
         say("第 " + day + " 天结束 +" + bonus + (grew ? " · 收留 1 人" : ""));
         day++;
     }
@@ -516,33 +584,291 @@ public class Game {
         say(s.kind == BUILD_TURRET ? "炮塔建成" : s.kind == BUILD_FARM ? "农田建成" : "路障建成");
     }
 
-    // 由视图传入：摇杆方向（单位向量，可能为 0）与力度
-    public float moveX, moveY, movePower;
+    // ---- 守军：战士 / 弓箭手（自动寻路） ----
+    private void spawnUnit(int kind) {
+        Unit u = new Unit();
+        u.kind = kind;
+        if (kind == UNIT_WARRIOR) {
+            u.r = WARRIOR_R; u.speed = WARRIOR_SPEED; u.maxHp = WARRIOR_HP;
+            u.dmg = WARRIOR_DMG; u.rate = WARRIOR_RATE; u.range = WARRIOR_RANGE;
+        } else {
+            u.r = ARCHER_R; u.speed = ARCHER_SPEED; u.maxHp = ARCHER_HP;
+            u.dmg = ARCHER_DMG; u.rate = ARCHER_RATE; u.range = ARCHER_RANGE;
+        }
+        u.hp = u.maxHp;
+        int baseCol = cellCol(base.x), baseRow = cellRow(base.y);
+        int chosen = -1;
+        for (int attempt = 0; attempt < UNIT_POSTS.length; attempt++) {
+            int postIndex = (spawnCounter + attempt) % UNIT_POSTS.length;
+            int[] post = UNIT_POSTS[postIndex];
+            int wantCol = clampInt(baseCol + post[0], 0, GRID_COLS - 1);
+            int wantRow = clampInt(baseRow + post[1], 0, GRID_ROWS - 1);
+            int c = nearestFreeCell(wantCol, wantRow);
+            if (c < 0) continue;
+            float cx = (c % GRID_COLS + 0.5f) * CELL;
+            float cy = (c / GRID_COLS + 0.5f) * CELL;
+            boolean taken = false;
+            for (int i = 0; i < units.size(); i++) {
+                Unit o = units.get(i);
+                if (!o.dead && dist(o.x, o.y, cx, cy) < CELL * 0.4f) { taken = true; break; }
+            }
+            if (taken) continue;
+            chosen = c;
+            spawnCounter = postIndex + 1;
+            break;
+        }
+        if (chosen < 0) chosen = nearestFreeCell(baseCol, baseRow);
+        if (chosen < 0) chosen = nearestFreeCell(baseCol + 2, baseRow);
+        if (chosen < 0) chosen = baseRow * GRID_COLS + baseCol;
+        u.postCol = chosen % GRID_COLS;
+        u.postRow = chosen / GRID_COLS;
+        u.x = (u.postCol + 0.5f) * CELL;
+        u.y = (u.postRow + 0.5f) * CELL;
+        u.aim = -1.5708f;
+        u.repathT = rnd(0f, REPATH_INTERVAL);
+        units.add(u);
+    }
 
-    private void updateHero(float dt) {
-        if (hero.dead > 0) { hero.dead -= dt; return; }
-        hero.flash = Math.max(0f, hero.flash - dt * 4f);
-        hero.x = clamp(hero.x + moveX * HERO_SPEED * movePower * dt, hero.r + 2f, W - hero.r - 2f);
-        hero.y = clamp(hero.y + moveY * HERO_SPEED * movePower * dt, hero.r + 2f, H - hero.r - 2f);
+    private void cleanupUnits() {
+        for (int i = units.size() - 1; i >= 0; i--) {
+            if (units.get(i).dead) units.remove(i);
+        }
+    }
 
+    private void updateUnits(float dt) {
+        for (int i = 0; i < units.size(); i++) {
+            Unit u = units.get(i);
+            if (u.dead) continue;
+            u.cd = Math.max(-1f, u.cd - dt);
+            u.repathT -= dt;
+            u.flash = Math.max(0f, u.flash - dt * 4f);
+
+            Zombie target = pickTarget(u);
+            u.target = target;
+
+            if (target != null) {
+                float td = dist(u.x, u.y, target.x, target.y);
+                if (td <= u.range + target.r) {
+                    u.aim = (float) Math.atan2(target.y - u.y, target.x - u.x);
+                    if (u.cd <= 0f) {
+                        u.cd = u.rate;
+                        if (u.kind == UNIT_WARRIOR) {
+                            damageZombie(target, u.dmg);
+                            burst(target.x, target.y, COL_ACCENT, 2);
+                        } else {
+                            fire(u.x, u.y, target, u.dmg);
+                        }
+                    }
+                    continue;
+                }
+                int goal = nearestFreeCell(
+                        clampInt(cellCol(target.x), 0, GRID_COLS - 1),
+                        clampInt(cellRow(target.y), 0, GRID_ROWS - 1));
+                if (goal >= 0) {
+                    if (u.repathT <= 0f || u.pathGoal != goal || u.pathIdx >= u.path.length) {
+                        u.path = findPath(u.x, u.y, goal);
+                        u.pathIdx = 0;
+                        u.pathGoal = goal;
+                        u.repathT = REPATH_INTERVAL;
+                    }
+                    followPath(u, dt);
+                }
+            } else {
+                // 没有僵尸：回到待命格
+                int goal = nearestFreeCell(u.postCol, u.postRow);
+                if (goal >= 0) {
+                    int gc = goal % GRID_COLS, gr = goal / GRID_COLS;
+                    float gx = (gc + 0.5f) * CELL, gy = (gr + 0.5f) * CELL;
+                    if (dist(u.x, u.y, gx, gy) > 6f) {
+                        if (u.repathT <= 0f || u.pathGoal != goal || u.pathIdx >= u.path.length) {
+                            u.path = findPath(u.x, u.y, goal);
+                            u.pathIdx = 0;
+                            u.pathGoal = goal;
+                            u.repathT = REPATH_INTERVAL;
+                        }
+                        followPath(u, dt);
+                    } else {
+                        u.path = new int[0];
+                        u.pathIdx = 0;
+                        u.aim = -1.5708f;
+                    }
+                }
+            }
+        }
+        // 守军之间轻微推开，避免完全重叠
+        for (int i = 0; i < units.size(); i++) {
+            Unit a = units.get(i);
+            if (a.dead) continue;
+            for (int j = i + 1; j < units.size(); j++) {
+                Unit b = units.get(j);
+                if (b.dead) continue;
+                float dx = b.x - a.x, dy = b.y - a.y;
+                float min = a.r + b.r - 2f;
+                float d2 = dx * dx + dy * dy;
+                if (d2 > 0.0001f && d2 < min * min) {
+                    float d = (float) Math.sqrt(d2);
+                    float push = (min - d) * 0.5f;
+                    float ux = dx / d, uy = dy / d;
+                    a.x -= ux * push; a.y -= uy * push;
+                    b.x += ux * push; b.y += uy * push;
+                }
+            }
+        }
+    }
+
+    private Zombie pickTarget(Unit u) {
         Zombie best = null;
-        float bd = HERO_RANGE;
+        float bestScore = Float.MAX_VALUE;
         for (int i = 0; i < zombies.size(); i++) {
             Zombie z = zombies.get(i);
             if (z.dead) continue;
-            float d = dist(z.x, z.y, hero.x, hero.y);
-            if (d < bd) { bd = d; best = z; }
+            // 优先打离自己近、又接近基地的僵尸
+            float s = dist(u.x, u.y, z.x, z.y) + 0.5f * dist(z.x, z.y, base.x, base.y);
+            if (s < bestScore) { bestScore = s; best = z; }
         }
-        hero.cd -= dt;
-        if (best != null) {
-            hero.aim = (float) Math.atan2(best.y - hero.y, best.x - hero.x);
-            if (hero.cd <= 0) {
-                hero.cd = HERO_RATE;
-                fire(hero.x, hero.y, best, HERO_DMG);
+        return best;
+    }
+
+    private void followPath(Unit u, float dt) {
+        // 本帧最多走 3 个路点，避免来回抖动
+        for (int step = 0; step < 3 && u.pathIdx < u.path.length; step++) {
+            int cell = u.path[u.pathIdx];
+            int col = cell % GRID_COLS, row = cell / GRID_COLS;
+            if (cellOccupied(col, row) && cell != cellRow(u.y) * GRID_COLS + cellCol(u.x)) {
+                u.pathIdx = u.path.length;   // 路被新建筑挡住，下一帧重寻
+                u.repathT = 0f;
+                return;
             }
-        } else if (hero.cd < 0) {
-            hero.cd = 0;
+            float tx = (col + 0.5f) * CELL, ty = (row + 0.5f) * CELL;
+            float dx = tx - u.x, dy = ty - u.y;
+            float d = (float) Math.sqrt(dx * dx + dy * dy);
+            if (d < 3f) { u.pathIdx++; continue; }
+            u.aim = (float) Math.atan2(dy, dx);
+            float move = u.speed * dt;
+            if (move >= d) {
+                u.x = tx; u.y = ty;
+                u.pathIdx++;
+                dt -= d / u.speed;
+                if (dt <= 0f) return;
+            } else {
+                u.x += dx / d * move;
+                u.y += dy / d * move;
+                return;
+            }
         }
+    }
+
+    // ---- A* 格子寻路 ----
+    private static final float SQRT2 = 1.41421356f;
+    private static final int[] NDX = {1, -1, 0, 0, 1, 1, -1, -1};
+    private static final int[] NDY = {0, 0, 1, -1, 1, -1, 1, -1};
+
+    private int cellIndex(float x, float y) {
+        int c = clampInt(cellCol(x), 0, GRID_COLS - 1);
+        int r = clampInt(cellRow(y), 0, GRID_ROWS - 1);
+        return r * GRID_COLS + c;
+    }
+
+    private int nearestFreeCell(int col, int row) {
+        col = clampInt(col, 0, GRID_COLS - 1);
+        row = clampInt(row, 0, GRID_ROWS - 1);
+        if (!cellOccupied(col, row)) return row * GRID_COLS + col;
+        int total = GRID_COLS * GRID_ROWS;
+        int[] queue = new int[total];
+        boolean[] seen = new boolean[total];
+        int qh = 0, qt = 0;
+        int start = row * GRID_COLS + col;
+        queue[qt++] = start;
+        seen[start] = true;
+        while (qh < qt) {
+            int cur = queue[qh++];
+            int cc = cur % GRID_COLS, cr = cur / GRID_COLS;
+            for (int d = 0; d < 4; d++) {
+                int nc = cc + NDX[d], nr = cr + NDY[d];
+                if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+                int ni = nr * GRID_COLS + nc;
+                if (seen[ni]) continue;
+                seen[ni] = true;
+                if (!cellOccupied(nc, nr)) return ni;
+                queue[qt++] = ni;
+            }
+        }
+        return -1;
+    }
+
+    /** 从当前位置寻路到目标格，返回格子序列（不含起点，含终点）。 */
+    private int[] findPath(float sx, float sy, int goal) {
+        int total = GRID_COLS * GRID_ROWS;
+        int start = cellIndex(sx, sy);
+        if (goal < 0 || goal >= total) return new int[0];
+        if (start == goal) return new int[0];
+
+        float[] g = new float[total];
+        int[] parent = new int[total];
+        boolean[] closed = new boolean[total];
+        int[] open = new int[total];
+        boolean[] inOpen = new boolean[total];
+        for (int i = 0; i < total; i++) { g[i] = Float.MAX_VALUE; parent[i] = -1; }
+        int openCount = 0;
+        g[start] = 0f;
+        open[openCount++] = start;
+        inOpen[start] = true;
+
+        int goalC = goal % GRID_COLS, goalR = goal / GRID_COLS;
+        boolean found = false;
+
+        while (openCount > 0) {
+            int bi = 0;
+            float bestF = Float.MAX_VALUE;
+            for (int i = 0; i < openCount; i++) {
+                int c = open[i];
+                int cc = c % GRID_COLS, cr = c / GRID_COLS;
+                int ddx = Math.abs(cc - goalC), ddy = Math.abs(cr - goalR);
+                float h = Math.max(ddx, ddy) + (SQRT2 - 1f) * Math.min(ddx, ddy);
+                float f = g[c] + h;
+                if (f < bestF) { bestF = f; bi = i; }
+            }
+            int cur = open[bi];
+            open[bi] = open[--openCount];
+            inOpen[cur] = false;
+            if (cur == goal) { found = true; break; }
+            closed[cur] = true;
+
+            int cc = cur % GRID_COLS, cr = cur / GRID_COLS;
+            for (int d = 0; d < 8; d++) {
+                int nc = cc + NDX[d], nr = cr + NDY[d];
+                if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+                int ni = nr * GRID_COLS + nc;
+                if (closed[ni]) continue;
+                if (ni != start && cellOccupied(nc, nr)) continue;
+                if (NDX[d] != 0 && NDY[d] != 0) {
+                    // 斜着走时不允许穿墙角
+                    if (cellOccupied(cc + NDX[d], cr) || cellOccupied(cc, cr + NDY[d])) continue;
+                }
+                float stepCost = (NDX[d] != 0 && NDY[d] != 0) ? SQRT2 : 1f;
+                float ng = g[cur] + stepCost;
+                if (ng < g[ni]) {
+                    g[ni] = ng;
+                    parent[ni] = cur;
+                    if (!inOpen[ni]) {
+                        open[openCount++] = ni;
+                        inOpen[ni] = true;
+                    }
+                }
+            }
+        }
+
+        if (!found) return new int[0];
+        int len = 0;
+        for (int c = goal; c != start && c != -1; c = parent[c]) len++;
+        int[] path = new int[len];
+        int idx = len - 1;
+        for (int c = goal; c != start && c != -1; c = parent[c]) path[idx--] = c;
+        return path;
+    }
+
+    private static int clampInt(int v, int a, int b) {
+        return v < a ? a : (v > b ? b : v);
     }
 
     private float dist(float ax, float ay, float bx, float by) {
@@ -562,8 +888,20 @@ public class Game {
                 if (z.cd <= 0) { z.cd = z.rate; damageBase(z.dmg); }
                 continue;
             }
-            if (hero.dead <= 0 && dist(hero.x, hero.y, z.x, z.y) < z.r + hero.r + 2f) {
-                if (z.cd <= 0) { z.cd = z.rate; hurtHero(z.dmg); }
+            Unit hitUnit = null;
+            float hitDist = Float.MAX_VALUE;
+            for (int u = 0; u < units.size(); u++) {
+                Unit camp = units.get(u);
+                if (camp.dead) continue;
+                float ud = dist(camp.x, camp.y, z.x, z.y);
+                if (ud < z.r + camp.r + 2f && ud < hitDist) {
+                    hitDist = ud;
+                    hitUnit = camp;
+                }
+            }
+            if (hitUnit != null) {
+                if (z.cd <= 0) { z.cd = z.rate; hurtUnit(hitUnit, z.dmg); }
+                continue;
             }
             boolean blocked = false;
             for (int w = 0; w < walls.size(); w++) {
@@ -794,4 +1132,5 @@ public class Game {
     public static final int COL_ACCENT = 0xFF4EA1FF;
     public static final int COL_OK = 0xFF3FBF7F;
     public static final int COL_DIM = 0xFF6B7A8C;
+    public static final int COL_ARCHER = 0xFFB58CFF;
 }

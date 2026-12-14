@@ -40,11 +40,6 @@ public class GameView extends View {
     private final RectF updateBtn = new RectF();
     private final Updater updater;
 
-    // 触控
-    private int pointerId = -1;
-    private float downX, downY, dragX, dragY;
-    private boolean dragging;
-
     // 配色
     private static final int BG = 0xFF11161D;
     private static final int SURFACE = 0xFF1B2430;
@@ -174,20 +169,6 @@ public class GameView extends View {
         int w = getWidth(), h = getHeight();
         layoutArena(w, h);
 
-        // 摇杆输入换算成世界方向
-        if (game.mode == Game.MODE_PLAY && dragging) {
-            float dx = dragX - downX, dy = dragY - downY;
-            float len = (float) Math.hypot(dx, dy);
-            if (len > dp(7)) {
-                float k = Math.min(len, dp(44)) / dp(44);
-                game.moveX = dx / len; game.moveY = dy / len; game.movePower = k;
-            } else {
-                game.moveX = 0; game.moveY = 0; game.movePower = 0;
-            }
-        } else {
-            game.moveX = 0; game.moveY = 0; game.movePower = 0;
-        }
-
         game.update(dt);
         drawGame(c, w, h);
 
@@ -209,12 +190,11 @@ public class GameView extends View {
         drawSites(c);
         drawStructures(c);
         drawZombies(c);
+        drawUnits(c);
         drawBuilders(c);
-        drawHero(c);
         drawEffects(c);
         c.restore();
 
-        drawStick(c);
         drawHud(c, w, h);
         drawDock(c);
         if (game.mode == Game.MODE_MENU) drawMenu(c);
@@ -434,29 +414,41 @@ public class GameView extends View {
         }
     }
 
-    private void drawHero(Canvas c) {
-        float bx = wx(game.base.x), by = wy(game.base.y);
-        if (game.hero.dead > 0) {
-            stroke.setColor(0x804EA1FF);
-            stroke.setStrokeWidth(dp(1.5f));
-            c.drawCircle(bx, by, (30f + (float) Math.sin(game.hero.dead * 6) * 4f) * scale, stroke);
-            return;
-        }
-        float x = wx(game.hero.x), y = wy(game.hero.y), r = game.hero.r * scale;
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0x264EA1FF);
-        c.drawCircle(x, y, r + dp(5), p);
-        p.setColor(game.hero.flash > 0.3f ? Color.WHITE : ACCENT);
-        c.drawCircle(x, y, r, p);
-        c.save();
-        c.rotate((float) Math.toDegrees(game.hero.aim), x, y);
-        p.setColor(0xF2FFFFFF);
-        c.drawRect(x + r * 0.2f, y - dp(1.5f), x + r + dp(8), y + dp(1.5f), p);
-        c.restore();
-        p.setColor(0xF2FFFFFF);
-        c.drawCircle(x, y, dp(2.4f), p);
-        if (game.hero.hp < game.hero.maxHp) {
-            hpPip(c, x, y - r - dp(6), game.hero.r * 2f + 4f, game.hero.hp / game.hero.maxHp);
+    private void drawUnits(Canvas c) {
+        for (Game.Unit u : game.units) {
+            if (u.dead) continue;
+            float x = wx(u.x), y = wy(u.y), r = u.r * scale;
+            boolean warrior = u.kind == Game.UNIT_WARRIOR;
+            int col = warrior ? 0xFF9CC7FF : 0xFFB58CFF;
+
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(withAlpha(col, 0.22f));
+            c.drawCircle(x, y, r + dp(3.5f), p);
+            p.setColor(u.flash > 0.35f ? Color.WHITE : col);
+            c.drawCircle(x, y, r, p);
+
+            c.save();
+            c.rotate((float) Math.toDegrees(u.aim), x, y);
+            if (warrior) {
+                p.setColor(0xF2FFFFFF);
+                c.drawRect(x + r * 0.15f, y - dp(1.7f), x + r + dp(5f), y + dp(1.7f), p);
+            } else {
+                stroke.setColor(0xE6FFFFFF);
+                stroke.setStrokeWidth(dp(1.7f));
+                rect.set(x + r * 0.05f, y - r * 0.95f, x + r * 1.05f, y + r * 0.95f);
+                c.drawArc(rect, -70f, 140f, false, stroke);
+            }
+            c.restore();
+
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF0E1520);
+            if (warrior) {
+                rect.set(x - r * 0.5f, y - r * 0.58f, x + r * 0.08f, y - r * 0.02f);
+                c.drawRoundRect(rect, dp(2), dp(2), p);
+            } else {
+                c.drawCircle(x, y, r * 0.28f, p);
+            }
+            if (u.hp < u.maxHp) hpPip(c, x, y - r - dp(5), u.r * 2f + 2f, u.hp / u.maxHp);
         }
     }
 
@@ -481,26 +473,18 @@ public class GameView extends View {
         }
     }
 
-    private void drawStick(Canvas c) {
-        if (!dragging || game.mode != Game.MODE_PLAY || game.hero.dead > 0) return;
-        float dx = dragX - downX, dy = dragY - downY;
-        float len = (float) Math.hypot(dx, dy), max = dp(44);
-        if (len > max) { dx = dx / len * max; dy = dy / len * max; }
-        stroke.setColor(0x8C6E7F91);
-        stroke.setStrokeWidth(dp(1.5f));
-        c.drawCircle(downX, downY, dp(34), stroke);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0xBF4EA1FF);
-        c.drawCircle(downX + dx, downY + dy, dp(15), p);
-    }
-
     private void drawHud(Canvas c, int w, int h) {
         p.setStyle(Paint.Style.FILL);
         p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         p.setTextSize(dp(16));
         p.setColor(TEXT);
-        c.drawText("僵尸围城", arenaLeft + dp(2), arenaTop - dp(50), p);
+        if (game.mode == Game.MODE_PLAY) {
+            c.drawText("战士 " + game.warriorCount() + " · 弓手 " + game.archerCount(),
+                    arenaLeft + dp(2), arenaTop - dp(50), p);
+        } else {
+            c.drawText("僵尸围城", arenaLeft + dp(2), arenaTop - dp(50), p);
+        }
 
         p.setTextAlign(Paint.Align.RIGHT);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
@@ -606,7 +590,7 @@ public class GameView extends View {
         p.setTextSize(dp(12.5f));
         p.setColor(TEXT2);
         String[] lines = {
-                "拖动画布走位，英雄自动开火",
+                "战士和弓手会自动寻路迎敌",
                 "选建筑点草地格子，工人会来施工",
                 "一天 3 分钟，入夜后僵尸变多",
                 "农田产粮，人口吃粮并产废料"
@@ -682,44 +666,25 @@ public class GameView extends View {
     // ---- 触控 ----
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
         float x = e.getX(), y = e.getY();
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN: {
-                pointerId = e.getPointerId(0);
-                downX = dragX = x; downY = dragY = y;
-                dragging = true;
-                if (game.mode != Game.MODE_PLAY) {
-                    if (game.mode == Game.MODE_MENU && updateBtn.contains(x, y)) {
-                        updater.tap();
-                        return true;
-                    }
-                    if (startBtn.contains(x, y)) game.start();
-                    return true;
-                }
-                for (int i = 0; i < btns.length; i++) {
-                    if (btns[i].contains(x, y)) {
-                        game.build(i);
-                        return true;
-                    }
-                }
-                if (game.buildMode >= 0) {
-                    float[] w = new float[2];
-                    if (toWorld(x, y, w)) game.place(w[0], w[1]);
-                    dragging = false;
-                }
+        if (game.mode != Game.MODE_PLAY) {
+            if (game.mode == Game.MODE_MENU && updateBtn.contains(x, y)) {
+                updater.tap();
                 return true;
             }
-            case MotionEvent.ACTION_MOVE: {
-                if (e.getPointerId(0) != pointerId) return true;
-                dragX = x; dragY = y;
+            if (startBtn.contains(x, y)) game.start();
+            return true;
+        }
+        for (int i = 0; i < btns.length; i++) {
+            if (btns[i].contains(x, y)) {
+                game.build(i);
                 return true;
             }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL: {
-                dragging = false;
-                pointerId = -1;
-                return true;
-            }
+        }
+        if (game.buildMode >= 0) {
+            float[] w = new float[2];
+            if (toWorld(x, y, w)) game.place(w[0], w[1]);
         }
         return true;
     }
