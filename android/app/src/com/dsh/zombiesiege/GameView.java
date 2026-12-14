@@ -35,6 +35,8 @@ public class GameView extends View {
 
     // 像素画精灵
     private Bitmap sprShadow, sprBase, sprTurret, sprFarm, sprWall, sprSite;
+    private final Bitmap[] sprTree = new Bitmap[2];
+    private final Bitmap[] sprRock = new Bitmap[2];
     private final Bitmap[] sprWarrior = new Bitmap[2];
     private final Bitmap[] sprArcher = new Bitmap[2];
     private final Bitmap[] sprBuilder = new Bitmap[2];
@@ -44,8 +46,11 @@ public class GameView extends View {
     private boolean running;
     private float density;
 
-    // 布局
+    // 布局 / 相机
     private float arenaLeft, arenaTop, arenaW, arenaH, scale;
+    private float camX, camY;
+    private float defaultScale, minScale, maxScale;
+    private boolean cameraReady;
     private final RectF startBtn = new RectF();
     private final RectF updateBtn = new RectF();
     private final RectF newBtn = new RectF();
@@ -59,8 +64,14 @@ public class GameView extends View {
     private boolean hasSave;
     private long lastSaveTime;
     private int lastMode = Game.MODE_MENU;
-    private int panelMode;            // 0 无 / 1 选建筑 / 2 基地维修
+    private int panelMode;            // 0 无 / 1 选建筑 / 2 基地维修 / 3 拆除 / 4 采集
     private int selCol = -1, selRow = -1;
+
+    // 地图手势：单指拖动平移，双指捏合缩放，轻点选格子
+    private boolean gestureActive, gestureMoved, pinching, gestureInMap;
+    private int gesturePointerId = -1;
+    private float touchDownX, touchDownY, lastTouchX, lastTouchY;
+    private float pinchLastDist;
 
     // 配色
     private static final int BG = 0xFF11161D;
@@ -95,6 +106,10 @@ public class GameView extends View {
         sprFarm = loadSprite(R.drawable.spr_farm, opts);
         sprWall = loadSprite(R.drawable.spr_wall, opts);
         sprSite = loadSprite(R.drawable.spr_site, opts);
+        sprTree[0] = loadSprite(R.drawable.spr_tree_0, opts);
+        sprTree[1] = loadSprite(R.drawable.spr_tree_1, opts);
+        sprRock[0] = loadSprite(R.drawable.spr_rock_0, opts);
+        sprRock[1] = loadSprite(R.drawable.spr_rock_1, opts);
         sprWarrior[0] = loadSprite(R.drawable.spr_warrior_0, opts);
         sprWarrior[1] = loadSprite(R.drawable.spr_warrior_1, opts);
         sprArcher[0] = loadSprite(R.drawable.spr_archer_0, opts);
@@ -174,16 +189,26 @@ public class GameView extends View {
         return false;
     }
 
-    // ---- 布局 ----
+    // ---- 布局 / 相机 ----
     private void layoutArena(int w, int h) {
         float topBar = dp(44);
-        float availW = w - dp(16);
-        float availH = h - topBar - dp(10);
-        scale = Math.min(availW / Game.W, availH / Game.H);
-        arenaW = Game.W * scale;
-        arenaH = Game.H * scale;
-        arenaLeft = (w - arenaW) / 2f;
-        arenaTop = topBar + Math.max(0f, (availH - arenaH) / 2f);
+        arenaLeft = dp(8);
+        arenaTop = topBar + dp(4);
+        arenaW = Math.max(1f, w - dp(16));
+        arenaH = Math.max(1f, h - arenaTop - dp(8));
+
+        // 默认视野约 17 x 11 格；最小缩放到整张地图；最大放大 3 倍
+        defaultScale = Math.min(arenaW / (Game.CELL * 17f), arenaH / (Game.CELL * 11f));
+        minScale = Math.min(arenaW / Game.W, arenaH / Game.H);
+        maxScale = Math.max(defaultScale * 3f, minScale);
+        if (!cameraReady) {
+            scale = defaultScale;
+            camX = game.base.x;
+            camY = game.base.y;
+            cameraReady = true;
+        }
+        scale = clampFloat(scale, minScale, maxScale);
+        clampCamera();
 
         float sw = Math.max(dp(150), Math.min(dp(200), arenaW - dp(48)));
         float sh = dp(44);
@@ -203,6 +228,45 @@ public class GameView extends View {
             newBtn.setEmpty();
         }
         updatePanelLayout();
+    }
+
+    private float clampFloat(float v, float a, float b) {
+        return v < a ? a : (v > b ? b : v);
+    }
+
+    private void clampCamera() {
+        float halfW = arenaW / (2f * scale);
+        float halfH = arenaH / (2f * scale);
+        if (halfW >= Game.W / 2f) camX = Game.W / 2f;
+        else camX = clampFloat(camX, halfW, Game.W - halfW);
+        if (halfH >= Game.H / 2f) camY = Game.H / 2f;
+        else camY = clampFloat(camY, halfH, Game.H - halfH);
+    }
+
+    private void resetCamera() {
+        cameraReady = false;
+        invalidate();
+    }
+
+    private void zoomAt(float focusX, float focusY, float factor) {
+        float oldScale = scale;
+        float ns = clampFloat(scale * factor, minScale, maxScale);
+        if (ns == oldScale) return;
+        float viewCx = arenaLeft + arenaW / 2f;
+        float viewCy = arenaTop + arenaH / 2f;
+        float worldX = camX + (focusX - viewCx) / oldScale;
+        float worldY = camY + (focusY - viewCy) / oldScale;
+        scale = ns;
+        camX = worldX - (focusX - viewCx) / ns;
+        camY = worldY - (focusY - viewCy) / ns;
+        clampCamera();
+    }
+
+    private boolean inView(float worldX, float worldY, float worldSize) {
+        float sx = wx(worldX), sy = wy(worldY);
+        float m = worldSize * scale * 0.85f + dp(12);
+        return sx > arenaLeft - m && sx < arenaLeft + arenaW + m
+                && sy > arenaTop - m && sy < arenaTop + arenaH + m;
     }
 
     private Bitmap loadSprite(int res, BitmapFactory.Options opts) {
@@ -257,13 +321,21 @@ public class GameView extends View {
 
     private float dp(float v) { return v * density; }
 
-    private float wx(float vx) { return arenaLeft + vx * scale; }
-    private float wy(float vy) { return arenaTop + vy * scale; }
+    private float wx(float vx) {
+        return arenaLeft + arenaW / 2f + (vx - camX) * scale;
+    }
 
-    private boolean toWorld(float vx, float vy, float[] out) {
-        float fx = (vx - arenaLeft) / scale, fy = (vy - arenaTop) / scale;
+    private float wy(float vy) {
+        return arenaTop + arenaH / 2f + (vy - camY) * scale;
+    }
+
+    private boolean toWorld(float sx, float sy, float[] out) {
+        float fx = camX + (sx - (arenaLeft + arenaW / 2f)) / scale;
+        float fy = camY + (sy - (arenaTop + arenaH / 2f)) / scale;
         out[0] = fx; out[1] = fy;
-        return fx >= 0 && fx <= Game.W && fy >= 0 && fy <= Game.H;
+        return sx >= arenaLeft && sx <= arenaLeft + arenaW
+                && sy >= arenaTop && sy <= arenaTop + arenaH
+                && fx >= 0 && fx <= Game.W && fy >= 0 && fy <= Game.H;
     }
 
     // ---- 主循环 ----
@@ -300,8 +372,10 @@ public class GameView extends View {
         }
 
         c.save();
+        c.clipRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH);
         c.translate(shakeX, shakeY);
         drawArena(c);
+        drawObstacles(c);
         drawSelection(c);
         drawSites(c);
         drawStructures(c);
@@ -320,50 +394,84 @@ public class GameView extends View {
     private void drawArena(Canvas c) {
         rect.set(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH);
         p.setStyle(Paint.Style.FILL);
-        p.setColor(SURFACE);
-        c.drawRoundRect(rect, dp(14), dp(14), p);
+        p.setColor(BG);
+        c.drawRect(rect, p);
 
         c.save();
         c.clipRect(rect);
 
+        // 地图和视口的交集：缩到最小时两侧会露出地图边界
+        float mapL = Math.max(arenaLeft, wx(0f));
+        float mapT = Math.max(arenaTop, wy(0f));
+        float mapR = Math.min(arenaLeft + arenaW, wx(Game.W));
+        float mapB = Math.min(arenaTop + arenaH, wy(Game.H));
+
         float cellPx = Game.CELL * scale;
-        // 草地：用贴图平铺，每张贴图铺满 2x2 个格子；入夜后整体压暗
-        if (grassTile != null) {
-            float tilePx = cellPx * 2f;
-            grassMatrix.setScale(tilePx / grassTile.getWidth(), tilePx / grassTile.getHeight());
-            grassMatrix.postTranslate(arenaLeft, arenaTop);
-            grassShader.setLocalMatrix(grassMatrix);
-            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, grassPaint);
-        } else {
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFF2E4A32);
-            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, p);
-        }
-        if (game.night) {
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0x990B160B);
-            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, p);
+        // 草地贴图跟着相机滚动；每张贴图铺满 2x2 格
+        if (mapR > mapL && mapB > mapT) {
+            rect.set(mapL, mapT, mapR, mapB);
+            if (grassTile != null) {
+                float tilePx = cellPx * 2f;
+                grassMatrix.setScale(tilePx / grassTile.getWidth(), tilePx / grassTile.getHeight());
+                grassMatrix.postTranslate(
+                        arenaLeft + arenaW / 2f - camX * scale,
+                        arenaTop + arenaH / 2f - camY * scale);
+                grassShader.setLocalMatrix(grassMatrix);
+                c.drawRect(rect, grassPaint);
+            } else {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF2E4A32);
+                c.drawRect(rect, p);
+            }
+            if (game.night) {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0x990B160B);
+                c.drawRect(rect, p);
+            }
         }
 
+        // 只画视野内的网格线
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(dp(1));
         stroke.setColor(0x33FFFFFF);
-        for (int col = 0; col <= Game.GRID_COLS; col++) {
-            float x = arenaLeft + col * cellPx;
-            c.drawLine(x, arenaTop, x, arenaTop + arenaH, stroke);
+        float worldLeft = camX - arenaW / (2f * scale);
+        float worldRight = camX + arenaW / (2f * scale);
+        float worldTop = camY - arenaH / (2f * scale);
+        float worldBottom = camY + arenaH / (2f * scale);
+        int col0 = Math.max(0, (int) Math.floor(worldLeft / Game.CELL));
+        int col1 = Math.min(Game.GRID_COLS, (int) Math.ceil(worldRight / Game.CELL));
+        int row0 = Math.max(0, (int) Math.floor(worldTop / Game.CELL));
+        int row1 = Math.min(Game.GRID_ROWS, (int) Math.ceil(worldBottom / Game.CELL));
+        for (int col = col0; col <= col1; col++) {
+            float x = wx(col * Game.CELL);
+            c.drawLine(x, mapT, x, mapB, stroke);
         }
-        for (int row = 0; row <= Game.GRID_ROWS; row++) {
-            float y = arenaTop + row * cellPx;
-            c.drawLine(arenaLeft, y, arenaLeft + arenaW, y, stroke);
+        for (int row = row0; row <= row1; row++) {
+            float y = wy(row * Game.CELL);
+            c.drawLine(mapL, y, mapR, y, stroke);
         }
 
         // 基地（像素画）
-        float bx = wx(game.base.x), by = wy(game.base.y);
-        drawShadow(c, game.base.x, game.base.y, 60f);
-        drawSprite(c, sprBase, game.base.x, game.base.y, 60f, 60f, false);
-        float ratio = game.base.hp / game.base.maxHp;
-        progressBar(c, bx, by - 34f * scale, 40f, ratio, ratio > 0.5f ? OK : DANGER);
+        if (inView(game.base.x, game.base.y, 64f)) {
+            float bx = wx(game.base.x), by = wy(game.base.y);
+            drawShadow(c, game.base.x, game.base.y, 60f);
+            drawSprite(c, sprBase, game.base.x, game.base.y, 60f, 60f, false);
+            float ratio = game.base.hp / game.base.maxHp;
+            progressBar(c, bx, by - 34f * scale, 40f, ratio, ratio > 0.5f ? OK : DANGER);
+        }
         c.restore();
+    }
+
+    private void drawObstacles(Canvas c) {
+        for (int i = 0; i < game.obstacles.size(); i++) {
+            Game.Obstacle o = game.obstacles.get(i);
+            boolean tree = o.kind == Game.OBSTACLE_TREE;
+            float size = tree ? 48f : 34f;
+            if (!inView(o.x, o.y, size)) continue;
+            Bitmap bmp = tree ? sprTree[o.variant & 1] : sprRock[o.variant & 1];
+            drawShadow(c, o.x, o.y, size * 0.9f);
+            drawSprite(c, bmp, o.x, o.y, size, size, false);
+        }
     }
 
     private void hpPip(Canvas c, float x, float y, float wWorld, float ratio) {
@@ -379,16 +487,19 @@ public class GameView extends View {
 
     private void drawStructures(Canvas c) {
         for (Game.Farm s : game.farms) {
+            if (!inView(s.x, s.y, 48f)) continue;
             drawShadow(c, s.x, s.y, 44f);
             drawSprite(c, sprFarm, s.x, s.y, 44f, 44f, false);
             if (s.hp < s.maxHp) hpPip(c, wx(s.x), wy(s.y) - 25f * scale, s.r * 2f, s.hp / s.maxHp);
         }
         for (Game.Wall s : game.walls) {
+            if (!inView(s.x, s.y, 48f)) continue;
             drawShadow(c, s.x, s.y, 44f);
             drawSprite(c, sprWall, s.x, s.y, 44f, 44f, false);
             if (s.hp < s.maxHp) hpPip(c, wx(s.x), wy(s.y) - 25f * scale, s.r * 2f, s.hp / s.maxHp);
         }
         for (Game.Turret t : game.turrets) {
+            if (!inView(t.x, t.y, 48f)) continue;
             drawShadow(c, t.x, t.y, 44f);
             drawSpriteRotated(c, sprTurret, t.x, t.y, 44f, (float) Math.toDegrees(t.aim));
             if (t.hp < t.maxHp) hpPip(c, wx(t.x), wy(t.y) - 25f * scale, t.r * 2f, t.hp / t.maxHp);
@@ -397,6 +508,7 @@ public class GameView extends View {
 
     private void drawSites(Canvas c) {
         for (Game.Site s : game.sites) {
+            if (!inView(s.x, s.y, 48f)) continue;
             drawShadow(c, s.x, s.y, 44f);
             drawSprite(c, sprSite, s.x, s.y, 44f, 44f, false);
             progressBar(c, wx(s.x), wy(s.y) - 26f * scale, 32f, s.progress,
@@ -406,8 +518,9 @@ public class GameView extends View {
 
     private void drawBuilders(Canvas c) {
         for (Game.Builder b : game.builders) {
+            if (!inView(b.x, b.y, 28f)) continue;
             boolean working = b.target != null
-                    && Math.hypot(b.x - b.target.x, b.y - b.target.y) <= Game.CELL * 0.5f;
+                    && Math.hypot(b.x - b.target.x, b.y - b.target.y) <= Game.CELL * 1.5f;
             int frame = ((int) (b.phase * (working ? 0.9f : 0.6f)) & 1);
             boolean flip = (float) Math.cos(b.aim) < 0f;
             drawShadow(c, b.x, b.y, 24f);
@@ -420,6 +533,7 @@ public class GameView extends View {
             if (z.dead) continue;
             int type = z.type < 0 ? 0 : (z.type > 2 ? 2 : z.type);
             float size = type == 0 ? 30f : (type == 1 ? 26f : 44f);
+            if (!inView(z.x, z.y, size)) continue;
             float cadence = type == 1 ? 1.4f : 0.8f;
             int frame = ((int) (z.wob * cadence)) & 1;
             boolean flip = z.x > game.base.x;
@@ -436,6 +550,7 @@ public class GameView extends View {
             if (u.dead) continue;
             boolean warrior = u.kind == Game.UNIT_WARRIOR;
             float size = warrior ? 32f : 30f;
+            if (!inView(u.x, u.y, size)) continue;
             boolean moving = u.pathIdx < u.path.length;
             boolean inRange = false;
             if (u.target != null) {
@@ -493,7 +608,8 @@ public class GameView extends View {
             p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
             p.setTextSize(dp(11));
             p.setColor(TEXT2);
-            c.drawText("废料 " + (int) game.scrap
+            c.drawText("木材 " + (int) game.wood
+                    + " · 石材 " + (int) game.stone
                     + " · 人口 " + game.population + "/" + Game.POP_CAP
                     + " · 粮食 " + (int) game.food
                     + " · 战士 " + game.warriorCount()
@@ -523,9 +639,8 @@ public class GameView extends View {
 
     private void drawSelection(Canvas c) {
         if (panelMode == 0 || selCol < 0 || selRow < 0 || game.mode != Game.MODE_PLAY) return;
-        float cellPx = Game.CELL * scale;
-        float x1 = arenaLeft + selCol * cellPx, y1 = arenaTop + selRow * cellPx;
-        float x2 = x1 + cellPx, y2 = y1 + cellPx;
+        float x1 = wx(selCol * Game.CELL), y1 = wy(selRow * Game.CELL);
+        float x2 = wx((selCol + 1) * Game.CELL), y2 = wy((selRow + 1) * Game.CELL);
         p.setStyle(Paint.Style.FILL);
         p.setColor(0x334EA1FF);
         c.drawRect(x1, y1, x2, y2, p);
@@ -564,6 +679,12 @@ public class GameView extends View {
         return n;
     }
 
+    private String costLabel(int kind) {
+        int w = Game.costWood(kind), st = Game.costStone(kind);
+        if (st > 0) return w + "木 " + st + "石";
+        return w + "木";
+    }
+
     private void drawBuildPanel(Canvas c) {
         updatePanelLayout();
         p.setStyle(Paint.Style.FILL);
@@ -573,10 +694,12 @@ public class GameView extends View {
         stroke.setStrokeWidth(dp(1));
         c.drawRoundRect(panelRect, dp(12), dp(12), stroke);
 
-        int content = panelMode == 3 ? game.cellContent(selCol, selRow) : Game.CELL_EMPTY;
+        int content = (panelMode == 3 || panelMode == 4)
+                ? game.cellContent(selCol, selRow) : Game.CELL_EMPTY;
         String label;
         if (panelMode == 1) label = "选择建筑";
         else if (panelMode == 2) label = "修复基地";
+        else if (panelMode == 4) label = content == Game.CELL_TREE ? "采集木材" : "采集石材";
         else label = content == Game.CELL_SITE ? "取消施工" : "拆除建筑";
 
         p.setTextAlign(Paint.Align.LEFT);
@@ -591,38 +714,52 @@ public class GameView extends View {
         if (panelMode == 1) {
             names = new String[]{"炮塔", "农田", "路障", "取消"};
             subs = new String[]{
-                    Game.COST_TURRET + " 废料",
-                    Game.COST_FARM + " 废料",
-                    Game.COST_WALL + " 废料",
+                    costLabel(Game.BUILD_TURRET),
+                    costLabel(Game.BUILD_FARM),
+                    costLabel(Game.BUILD_WALL),
                     ""
             };
         } else if (panelMode == 2) {
             names = new String[]{"修基地", "取消"};
-            subs = new String[]{Game.COST_REPAIR + " 废料", ""};
-        } else if (content == Game.CELL_EMPTY || content == Game.CELL_BASE) {
+            subs = new String[]{(Game.COST_REPAIR_STONE + " 石"), ""};
+        } else if (panelMode == 4) {
+            boolean tree = content == Game.CELL_TREE;
+            names = new String[]{tree ? "砍伐" : "开采", "取消"};
+            subs = new String[]{
+                    tree ? ("+" + Game.TREE_WOOD + " 木材") : ("+" + Game.ROCK_STONE + " 石材"),
+                    ""
+            };
+        } else if (content == Game.CELL_EMPTY || content == Game.CELL_BASE
+                || content == Game.CELL_TREE || content == Game.CELL_ROCK) {
             names = new String[]{"无建筑", "取消"};
             subs = new String[]{"", ""};
         } else {
-            int refund = game.demolishRefund(selCol, selRow);
+            int rw = game.refundWood(selCol, selRow);
+            int rs = game.refundStone(selCol, selRow);
+            String refund = "+" + rw + "木" + (rs > 0 ? " +" + rs + "石" : "");
             names = new String[]{content == Game.CELL_SITE ? "取消施工" : "摧毁", "取消"};
-            subs = new String[]{"+" + refund + " 废料", ""};
+            subs = new String[]{refund, ""};
         }
 
         for (int i = 0; i < n; i++) {
             RectF r = actionBtns[i];
             boolean cancel = (panelMode == 1 && i == 3)
-                    || ((panelMode == 2 || panelMode == 3) && i == 1);
+                    || (panelMode != 1 && i == 1);
             boolean dis = false;
             if (panelMode == 1 && !cancel) {
-                int cost = i == 0 ? Game.COST_TURRET : i == 1 ? Game.COST_FARM : Game.COST_WALL;
-                dis = game.scrap < cost;
+                int kind = i == 0 ? Game.BUILD_TURRET
+                        : i == 1 ? Game.BUILD_FARM : Game.BUILD_WALL;
+                dis = game.wood < Game.costWood(kind) || game.stone < Game.costStone(kind);
                 if (i == 0 && game.turrets.size() + siteCount(Game.BUILD_TURRET) >= Game.MAX_TURRETS) dis = true;
                 if (i == 1 && game.farms.size() + siteCount(Game.BUILD_FARM) >= Game.MAX_FARMS) dis = true;
                 if (i == 2 && game.walls.size() + siteCount(Game.BUILD_WALL) >= Game.MAX_WALLS) dis = true;
             } else if (panelMode == 2 && i == 0) {
-                dis = game.scrap < Game.COST_REPAIR || game.base.hp >= game.base.maxHp;
+                dis = game.stone < Game.COST_REPAIR_STONE || game.base.hp >= game.base.maxHp;
             } else if (panelMode == 3 && i == 0) {
-                dis = content == Game.CELL_EMPTY || content == Game.CELL_BASE;
+                dis = !(content == Game.CELL_WALL || content == Game.CELL_TURRET
+                        || content == Game.CELL_FARM || content == Game.CELL_SITE);
+            } else if (panelMode == 4 && i == 0) {
+                dis = !(content == Game.CELL_TREE || content == Game.CELL_ROCK);
             }
 
             p.setStyle(Paint.Style.FILL);
@@ -667,8 +804,8 @@ public class GameView extends View {
         p.setTextSize(dp(11.5f));
         p.setColor(TEXT2);
         String[] lines = {
-                "点击格子选建筑，点已有建筑可拆除",
-                "战士和弓手会自动寻路迎敌",
+                "点格子建造，点树石采集，点建筑拆除",
+                "拖动地图，双指缩放，守军自动寻路",
                 "每天 3 分钟，进度会自动保存"
         };
         for (int i = 0; i < lines.length; i++) {
@@ -790,8 +927,11 @@ public class GameView extends View {
         panelMode = 0;
         selCol = -1;
         selRow = -1;
+        gestureActive = false;
+        pinching = false;
         lastMode = Game.MODE_PLAY;
         lastSaveTime = 0;
+        resetCamera();
         saveGameNow();
         invalidate();
     }
@@ -799,80 +939,198 @@ public class GameView extends View {
     private void continueGame() {
         game.mode = Game.MODE_PLAY;
         panelMode = 0;
+        gestureActive = false;
+        pinching = false;
         lastMode = Game.MODE_PLAY;
         lastFrame = System.nanoTime();
         invalidate();
     }
 
-    // ---- 触控 ----
+    // ---- 触控：地图拖动 / 双指缩放 / 点击格子 ----
+    private float pointerDistance(MotionEvent e, int i, int j) {
+        float dx = e.getX(i) - e.getX(j);
+        float dy = e.getY(i) - e.getY(j);
+        return (float) Math.hypot(dx, dy);
+    }
+
+    private void handlePanelAction(int index) {
+        if (panelMode == 1) {
+            int kind = index == 0 ? Game.BUILD_TURRET
+                    : index == 1 ? Game.BUILD_FARM
+                    : index == 2 ? Game.BUILD_WALL : -1;
+            if (kind >= 0) game.buildAt(selCol, selRow, kind);
+        } else if (panelMode == 2 && index == 0) {
+            game.build(Game.BUILD_REPAIR);
+        } else if (panelMode == 3 && index == 0) {
+            game.demolishAt(selCol, selRow);
+        } else if (panelMode == 4 && index == 0) {
+            game.harvestAt(selCol, selRow);
+        }
+        panelMode = 0;
+    }
+
+    private void handleMapTap(float x, float y) {
+        float[] w = new float[2];
+        if (!toWorld(x, y, w)) {
+            panelMode = 0;
+            return;
+        }
+        int col = Game.cellCol(w[0]), row = Game.cellRow(w[1]);
+        int content = game.cellContent(col, row);
+        if (content == Game.CELL_BASE) {
+            if (game.base.hp < game.base.maxHp) {
+                selCol = col;
+                selRow = row;
+                panelMode = 2;
+            } else {
+                panelMode = 0;
+                game.hint("基地完好");
+            }
+        } else if (content == Game.CELL_TREE || content == Game.CELL_ROCK) {
+            selCol = col;
+            selRow = row;
+            panelMode = 4;
+        } else if (content != Game.CELL_EMPTY) {
+            selCol = col;
+            selRow = row;
+            panelMode = 3;
+        } else if (game.cellBuildable(col, row)) {
+            selCol = col;
+            selRow = row;
+            panelMode = 1;
+        } else {
+            panelMode = 0;
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+        int action = e.getActionMasked();
         float x = e.getX(), y = e.getY();
+
         if (game.mode != Game.MODE_PLAY) {
-            if (game.mode == Game.MODE_MENU && updateBtn.contains(x, y)) {
-                updater.tap();
-                return true;
-            }
-            if (game.mode == Game.MODE_MENU && hasSave && newBtn.contains(x, y)) {
-                startNewGame();
-                return true;
-            }
-            if (startBtn.contains(x, y)) {
-                if (game.mode == Game.MODE_MENU && hasSave) continueGame();
-                else startNewGame();
-                return true;
+            gestureActive = false;
+            pinching = false;
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (game.mode == Game.MODE_MENU && updateBtn.contains(x, y)) {
+                    updater.tap();
+                    return true;
+                }
+                if (game.mode == Game.MODE_MENU && hasSave && newBtn.contains(x, y)) {
+                    startNewGame();
+                    return true;
+                }
+                if (startBtn.contains(x, y)) {
+                    if (game.mode == Game.MODE_MENU && hasSave) continueGame();
+                    else startNewGame();
+                    return true;
+                }
             }
             return true;
         }
 
         updatePanelLayout();
-        if (panelMode != 0) {
-            int n = panelMode == 1 ? 4 : 2;
-            for (int i = 0; i < n; i++) {
-                if (!actionBtns[i].contains(x, y)) continue;
-                if (panelMode == 1) {
-                    int kind = i == 0 ? Game.BUILD_TURRET
-                            : i == 1 ? Game.BUILD_FARM
-                            : i == 2 ? Game.BUILD_WALL : -1;
-                    if (kind >= 0) game.buildAt(selCol, selRow, kind);
-                } else if (panelMode == 2 && i == 0) {
-                    game.build(Game.BUILD_REPAIR);
-                } else if (panelMode == 3 && i == 0) {
-                    game.demolishAt(selCol, selRow);
+        switch (action) {
+            case MotionEvent.ACTION_DOWN: {
+                if (panelMode != 0) {
+                    int n = panelMode == 1 ? 4 : 2;
+                    for (int i = 0; i < n; i++) {
+                        if (actionBtns[i].contains(x, y)) {
+                            handlePanelAction(i);
+                            return true;
+                        }
+                    }
+                    if (panelRect.contains(x, y)) return true;
                 }
-                panelMode = 0;
+                gestureActive = true;
+                gestureMoved = false;
+                pinching = false;
+                gesturePointerId = e.getPointerId(0);
+                touchDownX = lastTouchX = x;
+                touchDownY = lastTouchY = y;
+                gestureInMap = x >= arenaLeft && x <= arenaLeft + arenaW
+                        && y >= arenaTop && y <= arenaTop + arenaH;
+                pinchLastDist = 0f;
                 return true;
             }
-            if (panelRect.contains(x, y)) return true;
-        }
-
-        float[] w = new float[2];
-        if (toWorld(x, y, w)) {
-            int col = Game.cellCol(w[0]), row = Game.cellRow(w[1]);
-            if (col == Game.cellCol(game.base.x) && row == Game.cellRow(game.base.y)) {
-                if (game.base.hp < game.base.maxHp) {
-                    selCol = col;
-                    selRow = row;
-                    panelMode = 2;
-                } else {
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                if (gestureActive && e.getPointerCount() >= 2) {
+                    pinching = true;
+                    gestureMoved = true;
                     panelMode = 0;
-                    game.hint("基地完好");
+                    pinchLastDist = pointerDistance(e, 0, 1);
                 }
-            } else if (game.cellContent(col, row) != Game.CELL_EMPTY) {
-                selCol = col;
-                selRow = row;
-                panelMode = 3;
-            } else if (game.cellBuildable(col, row)) {
-                selCol = col;
-                selRow = row;
-                panelMode = 1;
-            } else {
-                panelMode = 0;
-                game.hint("超出建造范围");
+                return true;
             }
-        } else {
-            panelMode = 0;
+            case MotionEvent.ACTION_MOVE: {
+                if (!gestureActive) return true;
+                if (e.getPointerCount() >= 2) {
+                    pinching = true;
+                    gestureMoved = true;
+                    panelMode = 0;
+                    float dist = pointerDistance(e, 0, 1);
+                    if (pinchLastDist > 0f && dist > 0f) {
+                        float factor = clampFloat(dist / pinchLastDist, 0.8f, 1.25f);
+                        zoomAt((e.getX(0) + e.getX(1)) / 2f,
+                                (e.getY(0) + e.getY(1)) / 2f, factor);
+                    }
+                    pinchLastDist = dist;
+                    return true;
+                }
+                int idx = e.findPointerIndex(gesturePointerId);
+                if (idx < 0) idx = 0;
+                float nx = e.getX(idx), ny = e.getY(idx);
+                float dx = nx - lastTouchX, dy = ny - lastTouchY;
+                lastTouchX = nx;
+                lastTouchY = ny;
+                if (!gestureMoved) {
+                    float totalDx = nx - touchDownX, totalDy = ny - touchDownY;
+                    if (Math.hypot(totalDx, totalDy) > dp(8)) {
+                        gestureMoved = true;
+                        panelMode = 0;
+                    }
+                }
+                if (gestureMoved && gestureInMap && !pinching) {
+                    camX -= dx / scale;
+                    camY -= dy / scale;
+                    clampCamera();
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (gestureActive) {
+                    gestureMoved = true;
+                    pinching = false;
+                    pinchLastDist = 0f;
+                    int upIndex = e.getActionIndex();
+                    int upId = e.getPointerId(upIndex);
+                    int remain = -1;
+                    for (int i = 0; i < e.getPointerCount(); i++) {
+                        if (e.getPointerId(i) != upId) { remain = i; break; }
+                    }
+                    if (remain >= 0) {
+                        gesturePointerId = e.getPointerId(remain);
+                        lastTouchX = e.getX(remain);
+                        lastTouchY = e.getY(remain);
+                    } else {
+                        gestureActive = false;
+                    }
+                }
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (gestureActive) {
+                    if (action == MotionEvent.ACTION_UP && !gestureMoved && gestureInMap) {
+                        handleMapTap(touchDownX, touchDownY);
+                    }
+                    gestureActive = false;
+                    pinching = false;
+                    gesturePointerId = -1;
+                    pinchLastDist = 0f;
+                }
+                return true;
+            }
         }
         return true;
     }

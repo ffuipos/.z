@@ -6,21 +6,26 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.Random;
 
 /**
  * 纯逻辑层：不引用任何 Android API，方便在 JVM 上直接跑模拟测试。
- * 横版世界 17 x 11 个格子（850 x 550），渲染时等比缩放到屏幕。
+ * 大地图 100 x 101 个格子（5000 x 5050），由视图层负责相机移动和缩放。
  */
 public class Game {
 
-    // 地图：横版 17 x 11 个正方形格子，每格 50 单位；基地在正中间的格子里
+    // 地图：100 x 101 个正方形格子，每格 50 单位；基地在正中间的格子里
     public static final float CELL = 50f;
-    public static final int GRID_COLS = 17;
-    public static final int GRID_ROWS = 11;
+    public static final int GRID_COLS = 100;
+    public static final int GRID_ROWS = 101;
+    public static final int BASE_COL = GRID_COLS / 2;
+    public static final int BASE_ROW = GRID_ROWS / 2;
     public static final float W = CELL * GRID_COLS;
     public static final float H = CELL * GRID_ROWS;
+    public static final float BASE_X = (BASE_COL + 0.5f) * CELL;
+    public static final float BASE_Y = (BASE_ROW + 0.5f) * CELL;
 
     public static final int MODE_MENU = 0;
     public static final int MODE_PLAY = 1;
@@ -45,8 +50,9 @@ public class Game {
     private static final float ARCHER_RATE = 0.65f;
     private static final float ARCHER_RANGE = 190f;
 
-    public static final int MAX_DEFENDERS = 12;
-    private static final float REPATH_INTERVAL = 0.45f;
+    public static final int MAX_DEFENDERS = 24;
+    private static final float REPATH_INTERVAL = 0.8f;
+    private static final float DEFEND_RADIUS = 1500f;
 
     // 基地周围 12 个待命点（格子偏移，相对于基地所在格）
     private static final int[][] UNIT_POSTS = {
@@ -57,52 +63,64 @@ public class Game {
 
     private static final float BASE_R = 24f;
     private static final float BASE_HP = 200f;
-    public static final float BUILD_RADIUS = 220f;
     private static final float STRUCT_R = 23f;
 
-    public static final int COST_TURRET = 18;
-    public static final int COST_FARM = 16;
-    public static final int COST_WALL = 10;
-    public static final int COST_REPAIR = 24;
+    // 资源：木材 / 石材
+    public static final int START_WOOD = 60;
+    public static final int START_STONE = 30;
+    public static final int TREE_WOOD = 6;
+    public static final int ROCK_STONE = 6;
 
-    public static final int MAX_WALLS = 6;
-    public static final int MAX_TURRETS = 8;
-    public static final int MAX_FARMS = 4;
+    public static final int COST_TURRET_WOOD = 16;
+    public static final int COST_TURRET_STONE = 8;
+    public static final int COST_FARM_WOOD = 12;
+    public static final int COST_FARM_STONE = 0;
+    public static final int COST_WALL_WOOD = 8;
+    public static final int COST_WALL_STONE = 0;
+    public static final int COST_REPAIR_STONE = 12;
+
+    public static final int MAX_WALLS = 100;
+    public static final int MAX_TURRETS = 40;
+    public static final int MAX_FARMS = 20;
 
     public static final int BUILD_TURRET = 0;
     public static final int BUILD_FARM = 1;
     public static final int BUILD_WALL = 2;
     public static final int BUILD_REPAIR = 3;
 
-    // 格子里的内容
-    public static final int CELL_EMPTY = -1;
-    public static final int CELL_BASE = 0;
-    public static final int CELL_WALL = 1;
-    public static final int CELL_TURRET = 2;
-    public static final int CELL_FARM = 3;
-    public static final int CELL_SITE = 4;
+    // 格子里的内容（同时作为 cellGrid 里的编号）
+    public static final int CELL_EMPTY = 0;
+    public static final int CELL_BASE = 1;
+    public static final int CELL_WALL = 2;
+    public static final int CELL_TURRET = 3;
+    public static final int CELL_FARM = 4;
+    public static final int CELL_SITE = 5;
+    public static final int CELL_TREE = 6;
+    public static final int CELL_ROCK = 7;
+
+    public static final int OBSTACLE_TREE = 0;
+    public static final int OBSTACLE_ROCK = 1;
 
     // 一天 3 分钟：白天僵尸零星来袭，最后一段时间入夜，攻势加强
     public static final float DAY_LENGTH = 180f;
     public static final float NIGHT_START = 0.68f;   // 一天的 68% 后入夜
 
     private static final float DAY_HEAL = 30f;       // 每天结算修复基地
-    private static final float SCRAP_RATE = 1.0f;    // 每秒基础废料
 
     // 建筑工人：会把材料搬到位并施工，建筑需要时间才能建成
     public static final int START_BUILDERS = 2;
-    public static final int MAX_BUILDERS = 4;
+    public static final int MAX_BUILDERS = 6;
     public static final float BUILDER_SPEED = 92f;
+    private static final float WORK_REACH = CELL * 1.5f;
     public static final float WORK_WALL = 7f;      // 工人工时
     public static final float WORK_FARM = 10f;
     public static final float WORK_TURRET = 12f;
 
     // ---- 人口 / 粮食 ----
     public static final int START_POP = 6;
-    public static final int POP_CAP = 20;
+    public static final int POP_CAP = 40;
     public static final float START_FOOD = 25f;
     public static final float FOOD_PER_POP = 0.10f;   // 每人每秒吃粮
-    public static final float SCRAP_PER_POP = 0.10f;  // 每人每秒产废料
     public static final float FARM_FOOD = 0.8f;       // 每块农田每秒产粮
     public static final float STARVE_INTERVAL = 5f;   // 断粮后每 5 秒走一人
     private static final float CLEAR_FOOD = 5f;       // 清场奖励粮食
@@ -110,7 +128,7 @@ public class Game {
     public static class Zombie {
         public int type;            // 0 walker / 1 runner / 2 brute
         public float x, y, r, hp, maxHp, speed, dmg, rate, cd, flash, wob;
-        public int scrap;
+        public int scoreValue;
         public boolean dead;
     }
 
@@ -134,6 +152,7 @@ public class Game {
     public static class Site {
         public int kind;
         public int col, row;
+        public int approachCol = -1, approachRow = -1;
         public float x, y, r = STRUCT_R;
         public float progress;     // 0..1
         public float work;         // 需要的工人工时
@@ -144,6 +163,16 @@ public class Game {
         public float x, y, r = 7f, aim;
         public float phase;
         public Site target;
+        public int[] path = new int[0];
+        public int pathIdx, pathGoal = -1;
+        public float repathT;
+    }
+
+    /** 自然障碍：树或石头，占满一格，可以点击采集。 */
+    public static class Obstacle {
+        public int kind;        // OBSTACLE_TREE / OBSTACLE_ROCK
+        public int col, row, variant;
+        public float x, y;
     }
 
     public static class Particle {
@@ -161,7 +190,7 @@ public class Game {
     }
 
     public static class Base {
-        public float x = W / 2f, y = H / 2f, r = BASE_R, hp = BASE_HP, maxHp = BASE_HP;
+        public float x = BASE_X, y = BASE_Y, r = BASE_R, hp = BASE_HP, maxHp = BASE_HP;
         public float pulse, flash;
     }
 
@@ -185,6 +214,7 @@ public class Game {
     public final ArrayList<Site> sites = new ArrayList<>();
     public final ArrayList<Builder> builders = new ArrayList<>();
     public final ArrayList<Unit> units = new ArrayList<>();
+    public final ArrayList<Obstacle> obstacles = new ArrayList<>();
     public final ArrayList<Particle> particles = new ArrayList<>();
     public final ArrayList<FloatText> texts = new ArrayList<>();
     public final ArrayList<Tracer> tracers = new ArrayList<>();
@@ -193,7 +223,8 @@ public class Game {
     public Base base = new Base();
 
     public int mode = MODE_MENU;
-    public float scrap = 18f;
+    public float wood = START_WOOD;
+    public float stone = START_STONE;
     public int kills, day, best;
     public int population = START_POP;
     public float food = START_FOOD;
@@ -209,6 +240,23 @@ public class Game {
     private int spawnCounter = 0;
     public float shake;
 
+    // 每格内容与僵尸流场
+    private final byte[] cellGrid = new byte[GRID_COLS * GRID_ROWS];
+    private final int[] flowDist = new int[GRID_COLS * GRID_ROWS];
+    private static final int FLOW_INF = 1_000_000_000;
+    private boolean flowDirty = true;
+
+    // 寻路复用缓冲区
+    private final int[] bfsQueue = new int[GRID_COLS * GRID_ROWS];
+    private final boolean[] bfsSeen = new boolean[GRID_COLS * GRID_ROWS];
+    private final float[] pfG = new float[GRID_COLS * GRID_ROWS];
+    private final float[] pfF = new float[GRID_COLS * GRID_ROWS];
+    private final int[] pfParent = new int[GRID_COLS * GRID_ROWS];
+    private final boolean[] pfClosed = new boolean[GRID_COLS * GRID_ROWS];
+    private final int[] pfHeap = new int[GRID_COLS * GRID_ROWS];
+    private final int[] pfHeapPos = new int[GRID_COLS * GRID_ROWS];
+    private int pfHeapCount;
+
     public interface Listener {
         void onBaseDestroyed(int day, int kills, int score);
     }
@@ -222,13 +270,17 @@ public class Game {
     public void reset() {
         base = new Base();
         zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
-        sites.clear(); builders.clear(); units.clear();
+        sites.clear(); builders.clear(); units.clear(); obstacles.clear();
         particles.clear(); texts.clear(); tracers.clear(); queue.clear();
-        scrap = 18f; kills = 0; score = 0; day = 1;
+        Arrays.fill(cellGrid, (byte) 0);
+        cellGrid[cellRow(base.y) * GRID_COLS + cellCol(base.x)] = (byte) CELL_BASE;
+        wood = START_WOOD; stone = START_STONE;
+        kills = 0; score = 0; day = 1;
         population = START_POP; food = START_FOOD; starveT = 0f;
         overTitle = "基地陷落";
         dayT = 0f; night = false; builderCount = START_BUILDERS; spawnAcc = 0f;
         buildMode = -1; mode = MODE_MENU; shake = 0f; spawnCounter = 0;
+        generateObstacles();
         for (int i = 0; i < builderCount; i++) {
             Builder b = new Builder();
             b.x = base.x + rnd(-18f, 18f);
@@ -241,6 +293,30 @@ public class Game {
         spawnUnit(UNIT_ARCHER);
         spawnUnit(UNIT_WARRIOR);
         spawnUnit(UNIT_ARCHER);
+        recomputeFlowField();
+    }
+
+    private void generateObstacles() {
+        int baseCol = cellCol(base.x), baseRow = cellRow(base.y);
+        for (int row = 0; row < GRID_ROWS; row++) {
+            for (int col = 0; col < GRID_COLS; col++) {
+                int dx = col - baseCol, dy = row - baseRow;
+                if (dx * dx + dy * dy <= 4 * 4) continue;     // 基地周围留一小块空地
+                float roll = rnd.nextFloat();
+                int code = CELL_EMPTY;
+                if (roll < 0.055f) code = CELL_TREE;
+                else if (roll < 0.085f) code = CELL_ROCK;
+                if (code == CELL_EMPTY) continue;
+                Obstacle o = new Obstacle();
+                o.kind = code == CELL_TREE ? OBSTACLE_TREE : OBSTACLE_ROCK;
+                o.col = col; o.row = row;
+                o.variant = rnd.nextInt(2);
+                o.x = (col + 0.5f) * CELL;
+                o.y = (row + 0.5f) * CELL;
+                obstacles.add(o);
+                cellGrid[row * GRID_COLS + col] = (byte) code;
+            }
+        }
     }
 
     public void start() {
@@ -310,7 +386,7 @@ public class Game {
         z.speed = speed * spMul;
         z.dmg = dmg * (1f + (day - 1) * 0.04f);
         z.rate = rate;
-        z.scrap = scr;
+        z.scoreValue = scr;
         z.cd = rnd(0.2f, 0.9f);
         z.wob = rnd(0f, 6.28f);
         zombies.add(z);
@@ -322,8 +398,7 @@ public class Game {
         if (z.hp <= 0 && !z.dead) {
             z.dead = true;
             kills++;
-            scrap += z.scrap;
-            score += z.scrap;
+            score += z.scoreValue;
             burst(z.x, z.y, COL_DANGER, z.type == 2 ? 10 : 5);
         }
     }
@@ -408,9 +483,9 @@ public class Game {
             updateEffects(dt);
             return;
         }
-        scrap += dt * (SCRAP_RATE + population * SCRAP_PER_POP);
         updateFood(dt);
         updateDay(dt);
+        if (flowDirty) recomputeFlowField();
         updateUnits(dt);
         updateBuilders(dt);
         updateZombies(dt);
@@ -486,8 +561,10 @@ public class Game {
         dayT = 0f;
         night = false;
 
-        int bonus = 8 + day * 3;
-        scrap += bonus;
+        int woodBonus = 4 + day * 2;
+        int stoneBonus = 2 + day;
+        wood += woodBonus;
+        stone += stoneBonus;
         food += CLEAR_FOOD;
         score += day * 12;
         base.hp = Math.min(base.maxHp, base.hp + DAY_HEAL);
@@ -523,7 +600,8 @@ public class Game {
             int kind = warriorCount() <= archerCount() ? UNIT_WARRIOR : UNIT_ARCHER;
             spawnUnit(kind);
         }
-        say("第 " + day + " 天结束 +" + bonus + (grew ? " · 收留 1 人" : ""));
+        say("第 " + day + " 天结束 · 木+" + woodBonus + " 石+" + stoneBonus
+                + (grew ? " · 收留 1 人" : ""));
         day++;
     }
 
@@ -532,6 +610,8 @@ public class Game {
         for (int i = 0; i < builders.size(); i++) {
             Builder b = builders.get(i);
             b.phase += dt * 4f;
+            b.repathT -= dt;
+
             Site best = null;
             float bd = Float.MAX_VALUE;
             for (int j = 0; j < sites.size(); j++) {
@@ -540,23 +620,73 @@ public class Game {
                 if (d < bd) { bd = d; best = s; }
             }
             b.target = best;
-            float tx, ty;
-            if (best != null && bd > CELL * 0.45f) {
-                tx = best.x; ty = best.y;
-            } else if (best == null) {
-                // 没活儿就回基地附近待命
-                double a = b.phase * 0.25 + i * 1.7;
-                tx = base.x + (float) Math.cos(a) * 30f;
-                ty = base.y + 34f + (float) Math.sin(a) * 10f;
+
+            int goal;
+            if (best != null) {
+                if (bd <= WORK_REACH) {
+                    b.path = new int[0];
+                    b.pathIdx = 0;
+                    b.aim = (float) Math.atan2(best.y - b.y, best.x - b.x);
+                    continue;
+                }
+                if (best.approachCol < 0 || cellOccupied(best.approachCol, best.approachRow)) {
+                    int idx = nearestFreeCell(best.col, best.row);
+                    if (idx >= 0) {
+                        best.approachCol = idx % GRID_COLS;
+                        best.approachRow = idx / GRID_COLS;
+                    }
+                }
+                goal = best.approachCol >= 0
+                        ? best.approachRow * GRID_COLS + best.approachCol : -1;
             } else {
-                continue;   // 已在工地，工作站着干
+                // 没活儿就回基地附近待命
+                int baseCol = cellCol(base.x), baseRow = cellRow(base.y);
+                int idleCol = baseCol + (i % 4 - 2);
+                int idleRow = baseRow + 2;
+                goal = nearestFreeCell(idleCol, idleRow);
             }
+            if (goal < 0) continue;
+            int gc = goal % GRID_COLS, gr = goal / GRID_COLS;
+            float gx = (gc + 0.5f) * CELL, gy = (gr + 0.5f) * CELL;
+            if (best == null && dist(b.x, b.y, gx, gy) <= 6f) {
+                b.path = new int[0];
+                b.pathIdx = 0;
+                continue;
+            }
+            if (b.repathT <= 0f || b.pathGoal != goal || b.pathIdx >= b.path.length) {
+                b.path = findPath(b.x, b.y, goal);
+                b.pathIdx = 0;
+                b.pathGoal = goal;
+                b.repathT = REPATH_INTERVAL;
+            }
+            followBuilderPath(b, dt);
+        }
+    }
+
+    private void followBuilderPath(Builder b, float dt) {
+        for (int step = 0; step < 3 && b.pathIdx < b.path.length; step++) {
+            int cell = b.path[b.pathIdx];
+            int col = cell % GRID_COLS, row = cell / GRID_COLS;
+            if (cellOccupied(col, row) && cell != cellIndex(b.x, b.y)) {
+                b.pathIdx = b.path.length;   // 路被新建筑挡住，下一帧重寻
+                b.repathT = 0f;
+                return;
+            }
+            float tx = (col + 0.5f) * CELL, ty = (row + 0.5f) * CELL;
             float dx = tx - b.x, dy = ty - b.y;
             float d = (float) Math.sqrt(dx * dx + dy * dy);
-            if (d > 1f) {
-                b.aim = (float) Math.atan2(dy, dx);
-                b.x += dx / d * BUILDER_SPEED * dt;
-                b.y += dy / d * BUILDER_SPEED * dt;
+            if (d < 3f) { b.pathIdx++; continue; }
+            b.aim = (float) Math.atan2(dy, dx);
+            float move = BUILDER_SPEED * dt;
+            if (move >= d) {
+                b.x = tx; b.y = ty;
+                b.pathIdx++;
+                dt -= d / BUILDER_SPEED;
+                if (dt <= 0f) return;
+            } else {
+                b.x += dx / d * move;
+                b.y += dy / d * move;
+                return;
             }
         }
     }
@@ -567,7 +697,7 @@ public class Game {
             int workers = 0;
             for (int j = 0; j < builders.size(); j++) {
                 Builder b = builders.get(j);
-                if (dist(b.x, b.y, s.x, s.y) <= CELL * 0.5f) workers++;
+                if (dist(b.x, b.y, s.x, s.y) <= WORK_REACH) workers++;
             }
             if (workers > 0) {
                 s.progress += dt * workers / s.work;
@@ -587,14 +717,17 @@ public class Game {
             Turret t = new Turret();
             t.x = s.x; t.y = s.y; t.hp = t.maxHp;
             turrets.add(t);
+            setCell(s.col, s.row, CELL_TURRET);
         } else if (s.kind == BUILD_FARM) {
             Farm f = new Farm();
             f.x = s.x; f.y = s.y; f.hp = f.maxHp;
             farms.add(f);
+            setCell(s.col, s.row, CELL_FARM);
         } else {
             Wall w = new Wall();
             w.x = s.x; w.y = s.y; w.hp = w.maxHp;
             walls.add(w);
+            setCell(s.col, s.row, CELL_WALL);
         }
         burst(s.x, s.y, COL_OK, 8);
         say(s.kind == BUILD_TURRET ? "炮塔建成" : s.kind == BUILD_FARM ? "农田建成" : "路障建成");
@@ -738,6 +871,7 @@ public class Game {
         for (int i = 0; i < zombies.size(); i++) {
             Zombie z = zombies.get(i);
             if (z.dead) continue;
+            if (dist(z.x, z.y, base.x, base.y) > DEFEND_RADIUS) continue;
             // 优先打离自己近、又接近基地的僵尸
             float s = dist(u.x, u.y, z.x, z.y) + 0.5f * dist(z.x, z.y, base.x, base.y);
             if (s < bestScore) { bestScore = s; best = z; }
@@ -789,28 +923,41 @@ public class Game {
         col = clampInt(col, 0, GRID_COLS - 1);
         row = clampInt(row, 0, GRID_ROWS - 1);
         if (!cellOccupied(col, row)) return row * GRID_COLS + col;
-        int total = GRID_COLS * GRID_ROWS;
-        int[] queue = new int[total];
-        boolean[] seen = new boolean[total];
-        int qh = 0, qt = 0;
+        int best = -1;
+        float bestD = Float.MAX_VALUE;
+        for (int d = 0; d < 8; d++) {
+            int nc = col + NDX[d], nr = row + NDY[d];
+            if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+            if (cellOccupied(nc, nr)) continue;
+            float dx = NCENTERX(nc) - NCENTERX(col);
+            float dy = NCENTERY(nr) - NCENTERY(row);
+            float dd = dx * dx + dy * dy;
+            if (dd < bestD) { bestD = dd; best = nr * GRID_COLS + nc; }
+        }
+        if (best >= 0) return best;
+        Arrays.fill(bfsSeen, false);
+        int head = 0, tail = 0;
         int start = row * GRID_COLS + col;
-        queue[qt++] = start;
-        seen[start] = true;
-        while (qh < qt) {
-            int cur = queue[qh++];
+        bfsQueue[tail++] = start;
+        bfsSeen[start] = true;
+        while (head < tail) {
+            int cur = bfsQueue[head++];
             int cc = cur % GRID_COLS, cr = cur / GRID_COLS;
             for (int d = 0; d < 4; d++) {
                 int nc = cc + NDX[d], nr = cr + NDY[d];
                 if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
                 int ni = nr * GRID_COLS + nc;
-                if (seen[ni]) continue;
-                seen[ni] = true;
+                if (bfsSeen[ni]) continue;
+                bfsSeen[ni] = true;
                 if (!cellOccupied(nc, nr)) return ni;
-                queue[qt++] = ni;
+                bfsQueue[tail++] = ni;
             }
         }
         return -1;
     }
+
+    private static float NCENTERX(int col) { return (col + 0.5f) * CELL; }
+    private static float NCENTERY(int row) { return (row + 0.5f) * CELL; }
 
     /** 从当前位置寻路到目标格，返回格子序列（不含起点，含终点）。 */
     private int[] findPath(float sx, float sy, int goal) {
@@ -819,68 +966,118 @@ public class Game {
         if (goal < 0 || goal >= total) return new int[0];
         if (start == goal) return new int[0];
 
-        float[] g = new float[total];
-        int[] parent = new int[total];
-        boolean[] closed = new boolean[total];
-        int[] open = new int[total];
-        boolean[] inOpen = new boolean[total];
-        for (int i = 0; i < total; i++) { g[i] = Float.MAX_VALUE; parent[i] = -1; }
-        int openCount = 0;
-        g[start] = 0f;
-        open[openCount++] = start;
-        inOpen[start] = true;
+        Arrays.fill(pfG, Float.MAX_VALUE);
+        Arrays.fill(pfParent, -1);
+        Arrays.fill(pfClosed, false);
+        Arrays.fill(pfHeapPos, -1);
+        pfHeapCount = 0;
 
         int goalC = goal % GRID_COLS, goalR = goal / GRID_COLS;
-        boolean found = false;
+        pfG[start] = 0f;
+        pfParent[start] = -1;
+        int sdx = start % GRID_COLS - goalC;
+        int sdy = start / GRID_COLS - goalR;
+        sdx = Math.abs(sdx); sdy = Math.abs(sdy);
+        pfF[start] = Math.max(sdx, sdy) + (SQRT2 - 1f) * Math.min(sdx, sdy);
+        heapPush(start);
 
-        while (openCount > 0) {
-            int bi = 0;
-            float bestF = Float.MAX_VALUE;
-            for (int i = 0; i < openCount; i++) {
-                int c = open[i];
-                int cc = c % GRID_COLS, cr = c / GRID_COLS;
-                int ddx = Math.abs(cc - goalC), ddy = Math.abs(cr - goalR);
-                float h = Math.max(ddx, ddy) + (SQRT2 - 1f) * Math.min(ddx, ddy);
-                float f = g[c] + h;
-                if (f < bestF) { bestF = f; bi = i; }
-            }
-            int cur = open[bi];
-            open[bi] = open[--openCount];
-            inOpen[cur] = false;
+        boolean found = false;
+        while (pfHeapCount > 0) {
+            int cur = heapPop();
+            if (pfClosed[cur]) continue;
             if (cur == goal) { found = true; break; }
-            closed[cur] = true;
+            pfClosed[cur] = true;
 
             int cc = cur % GRID_COLS, cr = cur / GRID_COLS;
             for (int d = 0; d < 8; d++) {
                 int nc = cc + NDX[d], nr = cr + NDY[d];
                 if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
                 int ni = nr * GRID_COLS + nc;
-                if (closed[ni]) continue;
+                if (pfClosed[ni]) continue;
                 if (ni != start && cellOccupied(nc, nr)) continue;
                 if (NDX[d] != 0 && NDY[d] != 0) {
                     // 斜着走时不允许穿墙角
                     if (cellOccupied(cc + NDX[d], cr) || cellOccupied(cc, cr + NDY[d])) continue;
                 }
                 float stepCost = (NDX[d] != 0 && NDY[d] != 0) ? SQRT2 : 1f;
-                float ng = g[cur] + stepCost;
-                if (ng < g[ni]) {
-                    g[ni] = ng;
-                    parent[ni] = cur;
-                    if (!inOpen[ni]) {
-                        open[openCount++] = ni;
-                        inOpen[ni] = true;
-                    }
+                float ng = pfG[cur] + stepCost;
+                if (ng < pfG[ni]) {
+                    pfG[ni] = ng;
+                    pfParent[ni] = cur;
+                    int ddx = Math.abs(nc - goalC), ddy = Math.abs(nr - goalR);
+                    float h = Math.max(ddx, ddy) + (SQRT2 - 1f) * Math.min(ddx, ddy);
+                    pfF[ni] = ng + h;
+                    if (pfHeapPos[ni] >= 0) heapDecrease(ni);
+                    else heapPush(ni);
                 }
             }
         }
 
         if (!found) return new int[0];
         int len = 0;
-        for (int c = goal; c != start && c != -1; c = parent[c]) len++;
+        for (int c = goal; c != start && c != -1; c = pfParent[c]) len++;
         int[] path = new int[len];
         int idx = len - 1;
-        for (int c = goal; c != start && c != -1; c = parent[c]) path[idx--] = c;
+        for (int c = goal; c != start && c != -1; c = pfParent[c]) path[idx--] = c;
         return path;
+    }
+
+    private void heapPush(int cell) {
+        int i = pfHeapCount++;
+        pfHeap[i] = cell;
+        pfHeapPos[cell] = i;
+        heapSiftUp(i);
+    }
+
+    private void heapDecrease(int cell) {
+        int i = pfHeapPos[cell];
+        if (i >= 0) heapSiftUp(i);
+    }
+
+    private void heapSiftUp(int i) {
+        int cell = pfHeap[i];
+        while (i > 0) {
+            int p = (i - 1) >> 1;
+            int pc = pfHeap[p];
+            if (pfF[pc] <= pfF[cell]) break;
+            pfHeap[i] = pc;
+            pfHeapPos[pc] = i;
+            i = p;
+        }
+        pfHeap[i] = cell;
+        pfHeapPos[cell] = i;
+    }
+
+    private int heapPop() {
+        int top = pfHeap[0];
+        pfHeapPos[top] = -1;
+        pfHeapCount--;
+        if (pfHeapCount > 0) {
+            int cell = pfHeap[pfHeapCount];
+            pfHeap[0] = cell;
+            pfHeapPos[cell] = 0;
+            heapSiftDown(0);
+        }
+        return top;
+    }
+
+    private void heapSiftDown(int i) {
+        int cell = pfHeap[i];
+        int n = pfHeapCount;
+        while (true) {
+            int left = i * 2 + 1;
+            if (left >= n) break;
+            int right = left + 1;
+            int best = left;
+            if (right < n && pfF[pfHeap[right]] < pfF[pfHeap[left]]) best = right;
+            int bc = pfHeap[best];
+            if (pfF[cell] <= pfF[bc]) break;
+            pfHeap[i] = bc;
+            pfHeapPos[bc] = i;
+            i = best;
+        }
+        pfHeap[i] = cell;
+        pfHeapPos[cell] = i;
     }
 
     private static int clampInt(int v, int a, int b) {
@@ -890,6 +1087,122 @@ public class Game {
     private float dist(float ax, float ay, float bx, float by) {
         float dx = ax - bx, dy = ay - by;
         return (float) Math.sqrt(dx * dx + dy * dy);
+    }
+
+    private boolean naturalBlocked(int col, int row) {
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return true;
+        int c = cellGrid[row * GRID_COLS + col];
+        return c == CELL_TREE || c == CELL_ROCK;
+    }
+
+    private void steerZombie(Zombie z, float dt) {
+        float dx = base.x - z.x, dy = base.y - z.y;
+        float dlen = (float) Math.sqrt(dx * dx + dy * dy);
+        if (dlen < 0.001f) return;
+        // 靠近基地时直接冲基地，保证能攻击到基地
+        if (dlen < CELL * 1.5f) {
+            z.x += dx / dlen * z.speed * dt;
+            z.y += dy / dlen * z.speed * dt;
+            return;
+        }
+        int col = cellCol(z.x), row = cellRow(z.y);
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) {
+            // 出生在地图外时直接朝基地走，进入地图后再跟随流场
+            z.x += dx / dlen * z.speed * dt;
+            z.y += dy / dlen * z.speed * dt;
+            return;
+        }
+        int cur = row * GRID_COLS + col;
+        int curDist = flowDist[cur];
+        if (curDist >= FLOW_INF) {
+            z.x += dx / dlen * z.speed * dt;
+            z.y += dy / dlen * z.speed * dt;
+            return;
+        }
+        int best = -1, bestDist = curDist;
+        for (int k = 0; k < 8; k++) {
+            int nc = col + NDX[k], nr = row + NDY[k];
+            if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+            if (naturalBlocked(nc, nr)) continue;
+            if (NDX[k] != 0 && NDY[k] != 0) {
+                if (naturalBlocked(col + NDX[k], row) || naturalBlocked(col, row + NDY[k])) continue;
+            }
+            int nd = flowDist[nr * GRID_COLS + nc];
+            if (nd < bestDist) {
+                bestDist = nd;
+                best = nr * GRID_COLS + nc;
+            }
+        }
+        if (best < 0) {
+            z.x += dx / dlen * z.speed * dt;
+            z.y += dy / dlen * z.speed * dt;
+            return;
+        }
+        int bc = best % GRID_COLS, br = best / GRID_COLS;
+        float tx = (bc + 0.5f) * CELL, ty = (br + 0.5f) * CELL;
+        float mx = tx - z.x, my = ty - z.y;
+        float ml = (float) Math.sqrt(mx * mx + my * my);
+        if (ml < 0.001f) {
+            z.x += dx / dlen * z.speed * dt;
+            z.y += dy / dlen * z.speed * dt;
+            return;
+        }
+        z.x += mx / ml * z.speed * dt;
+        z.y += my / ml * z.speed * dt;
+    }
+
+    private void rebuildCellGrid() {
+        Arrays.fill(cellGrid, (byte) 0);
+        setCell(cellCol(base.x), cellRow(base.y), CELL_BASE);
+        for (int i = 0; i < obstacles.size(); i++) {
+            Obstacle o = obstacles.get(i);
+            setCell(o.col, o.row, o.kind == OBSTACLE_TREE ? CELL_TREE : CELL_ROCK);
+        }
+        for (int i = 0; i < walls.size(); i++) {
+            Wall w = walls.get(i);
+            setCell(cellCol(w.x), cellRow(w.y), CELL_WALL);
+        }
+        for (int i = 0; i < turrets.size(); i++) {
+            Turret t = turrets.get(i);
+            setCell(cellCol(t.x), cellRow(t.y), CELL_TURRET);
+        }
+        for (int i = 0; i < farms.size(); i++) {
+            Farm f = farms.get(i);
+            setCell(cellCol(f.x), cellRow(f.y), CELL_FARM);
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            Site s = sites.get(i);
+            setCell(s.col, s.row, CELL_SITE);
+        }
+    }
+
+    private void recomputeFlowField() {
+        Arrays.fill(flowDist, FLOW_INF);
+        int total = GRID_COLS * GRID_ROWS;
+        int[] queue = new int[total];
+        int baseCol = cellCol(base.x), baseRow = cellRow(base.y);
+        int start = baseRow * GRID_COLS + baseCol;
+        int head = 0, tail = 0;
+        flowDist[start] = 0;
+        queue[tail++] = start;
+        while (head < tail) {
+            int cur = queue[head++];
+            int cc = cur % GRID_COLS, cr = cur / GRID_COLS;
+            int cd = flowDist[cur];
+            for (int k = 0; k < 8; k++) {
+                int nc = cc + NDX[k], nr = cr + NDY[k];
+                if (nc < 0 || nc >= GRID_COLS || nr < 0 || nr >= GRID_ROWS) continue;
+                if (naturalBlocked(nc, nr)) continue;
+                if (NDX[k] != 0 && NDY[k] != 0) {
+                    if (naturalBlocked(cc + NDX[k], cr) || naturalBlocked(cc, cr + NDY[k])) continue;
+                }
+                int ni = nr * GRID_COLS + nc;
+                if (flowDist[ni] != FLOW_INF) continue;
+                flowDist[ni] = cd + 1;
+                queue[tail++] = ni;
+            }
+        }
+        flowDirty = false;
     }
 
     private void updateZombies(float dt) {
@@ -968,11 +1281,7 @@ public class Game {
             }
             if (blocked) continue;
 
-            float dx = base.x - z.x, dy = base.y - z.y;
-            float d = (float) Math.sqrt(dx * dx + dy * dy);
-            if (d < 0.001f) d = 0.001f;
-            z.x += dx / d * z.speed * dt;
-            z.y += dy / d * z.speed * dt;
+            steerZombie(z, dt);
         }
 
         // 相互推开，避免叠成一个点
@@ -1008,29 +1317,35 @@ public class Game {
     }
 
     private void cleanStructures() {
-        for (int i = 0; i < walls.size(); i++) {
-            Wall s = walls.get(i);
-            if (s.dead) burst(s.x, s.y, COL_DIM, 8);
-            else s.flash = Math.max(0f, s.flash - 0.08f);
-        }
         for (Iterator<Wall> it = walls.iterator(); it.hasNext(); ) {
-            if (it.next().dead) it.remove();
-        }
-        for (int i = 0; i < turrets.size(); i++) {
-            Turret s = turrets.get(i);
-            if (s.dead) burst(s.x, s.y, COL_DIM, 8);
-            else s.flash = Math.max(0f, s.flash - 0.08f);
+            Wall s = it.next();
+            if (s.dead) {
+                burst(s.x, s.y, COL_DIM, 8);
+                setCell(cellCol(s.x), cellRow(s.y), CELL_EMPTY);
+                it.remove();
+            } else {
+                s.flash = Math.max(0f, s.flash - 0.08f);
+            }
         }
         for (Iterator<Turret> it = turrets.iterator(); it.hasNext(); ) {
-            if (it.next().dead) it.remove();
-        }
-        for (int i = 0; i < farms.size(); i++) {
-            Farm s = farms.get(i);
-            if (s.dead) burst(s.x, s.y, COL_DIM, 8);
-            else s.flash = Math.max(0f, s.flash - 0.08f);
+            Turret s = it.next();
+            if (s.dead) {
+                burst(s.x, s.y, COL_DIM, 8);
+                setCell(cellCol(s.x), cellRow(s.y), CELL_EMPTY);
+                it.remove();
+            } else {
+                s.flash = Math.max(0f, s.flash - 0.08f);
+            }
         }
         for (Iterator<Farm> it = farms.iterator(); it.hasNext(); ) {
-            if (it.next().dead) it.remove();
+            Farm s = it.next();
+            if (s.dead) {
+                burst(s.x, s.y, COL_DIM, 8);
+                setCell(cellCol(s.x), cellRow(s.y), CELL_EMPTY);
+                it.remove();
+            } else {
+                s.flash = Math.max(0f, s.flash - 0.08f);
+            }
         }
     }
 
@@ -1056,15 +1371,26 @@ public class Game {
         }
     }
 
-    // ---- 建造 ----
-    public boolean canAfford(int cost) { return scrap >= cost; }
+    // ---- 建造 / 采集 ----
+    public static int costWood(int kind) {
+        if (kind == BUILD_TURRET) return COST_TURRET_WOOD;
+        if (kind == BUILD_FARM) return COST_FARM_WOOD;
+        if (kind == BUILD_WALL) return COST_WALL_WOOD;
+        return 0;
+    }
+
+    public static int costStone(int kind) {
+        if (kind == BUILD_TURRET) return COST_TURRET_STONE;
+        if (kind == BUILD_REPAIR) return COST_REPAIR_STONE;
+        return 0;
+    }
 
     public void build(int kind) {
         if (mode != MODE_PLAY) return;
         if (kind == BUILD_REPAIR) {
-            if (!canAfford(COST_REPAIR)) { say("废料不够"); return; }
+            if (stone < COST_REPAIR_STONE) { say("石材不够"); return; }
             if (base.hp >= base.maxHp) { say("基地完好"); return; }
-            scrap -= COST_REPAIR;
+            stone -= COST_REPAIR_STONE;
             base.hp = Math.min(base.maxHp, base.hp + 30f);
             burst(base.x, base.y, COL_OK, 8);
             say("基地 +30");
@@ -1077,46 +1403,36 @@ public class Game {
     public static int cellCol(float x) { return (int) Math.floor(x / CELL); }
     public static int cellRow(float y) { return (int) Math.floor(y / CELL); }
 
-    /** 该格子上是否已有建筑（或基地）。 */
-    public boolean cellOccupied(int col, int row) {
-        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
-        if (col == cellCol(base.x) && row == cellRow(base.y)) return true;
-        for (int i = 0; i < walls.size(); i++) {
-            if (cellCol(walls.get(i).x) == col && cellRow(walls.get(i).y) == row) return true;
-        }
-        for (int i = 0; i < turrets.size(); i++) {
-            if (cellCol(turrets.get(i).x) == col && cellRow(turrets.get(i).y) == row) return true;
-        }
-        for (int i = 0; i < farms.size(); i++) {
-            if (cellCol(farms.get(i).x) == col && cellRow(farms.get(i).y) == row) return true;
-        }
-        for (int i = 0; i < sites.size(); i++) {
-            if (sites.get(i).col == col && sites.get(i).row == row) return true;
-        }
-        return false;
+    private void setCell(int col, int row, int code) {
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return;
+        cellGrid[row * GRID_COLS + col] = (byte) code;
     }
 
-    /** 格子是否在可建造范围内（含空格判断）。 */
+    /** 该格子的内容（基地 / 建筑 / 工地 / 树 / 石头 / 空地）。 */
+    public int cellContent(int col, int row) {
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return CELL_EMPTY;
+        return cellGrid[row * GRID_COLS + col];
+    }
+
+    /** 该格子上是否已有东西（建筑、基地、工地、树或石头）。 */
+    public boolean cellOccupied(int col, int row) {
+        return cellContent(col, row) != CELL_EMPTY;
+    }
+
+    /** 空地才可以选建筑；现在整张地图都可以建造。 */
     public boolean cellBuildable(int col, int row) {
         if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
-        if (cellOccupied(col, row)) return false;
-        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
-        return dist(cx, cy, base.x, base.y) <= BUILD_RADIUS;
+        return cellContent(col, row) == CELL_EMPTY;
     }
 
-    /** 在指定格子上直接建造（先选格子再选建筑用）。 */
+    /** 在指定格子上放置工地。 */
     public boolean buildAt(int col, int row, int kind) {
         if (mode != MODE_PLAY) return false;
         if (kind != BUILD_TURRET && kind != BUILD_FARM && kind != BUILD_WALL) return false;
         if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) { say("点到地图外"); return false; }
-        int cost = kind == BUILD_TURRET ? COST_TURRET
-                : kind == BUILD_FARM ? COST_FARM : COST_WALL;
-        if (!canAfford(cost)) { say("废料不够"); return false; }
         if (cellOccupied(col, row)) { say("这格已经有东西"); return false; }
-        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
-        float d = dist(cx, cy, base.x, base.y);
-        if (d < 42f) { say("离基地太近"); return false; }
-        if (d > BUILD_RADIUS) { say("超出建造范围"); return false; }
+        int cw = costWood(kind), cs = costStone(kind);
+        if (wood < cw || stone < cs) { say("材料不够"); return false; }
         if (kind == BUILD_TURRET && turrets.size() + countSites(BUILD_TURRET) >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
         if (kind == BUILD_FARM && farms.size() + countSites(BUILD_FARM) >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
         if (kind == BUILD_WALL && walls.size() + countSites(BUILD_WALL) >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
@@ -1124,48 +1440,67 @@ public class Game {
         Site s = new Site();
         s.kind = kind;
         s.col = col; s.row = row;
-        s.x = cx; s.y = cy;
+        s.x = (col + 0.5f) * CELL;
+        s.y = (row + 0.5f) * CELL;
         s.work = kind == BUILD_TURRET ? WORK_TURRET
                 : kind == BUILD_FARM ? WORK_FARM : WORK_WALL;
         sites.add(s);
-        scrap -= cost;
+        setCell(col, row, CELL_SITE);
+        wood -= cw;
+        stone -= cs;
         say("工人前往施工");
         return true;
     }
 
-    public int cellContent(int col, int row) {
-        if (col == cellCol(base.x) && row == cellRow(base.y)) return CELL_BASE;
-        for (int i = 0; i < walls.size(); i++) {
-            Wall w = walls.get(i);
-            if (!w.dead && cellCol(w.x) == col && cellRow(w.y) == row) return CELL_WALL;
+    /** 点击树木或石头采集资源。 */
+    public boolean harvestAt(int col, int row) {
+        if (mode != MODE_PLAY) return false;
+        int content = cellContent(col, row);
+        if (content != CELL_TREE && content != CELL_ROCK) {
+            say("这里没有可采集的资源");
+            return false;
         }
-        for (int i = 0; i < turrets.size(); i++) {
-            Turret t = turrets.get(i);
-            if (!t.dead && cellCol(t.x) == col && cellRow(t.y) == row) return CELL_TURRET;
+        for (int i = 0; i < obstacles.size(); i++) {
+            Obstacle o = obstacles.get(i);
+            if (o.col != col || o.row != row) continue;
+            obstacles.remove(i);
+            setCell(col, row, CELL_EMPTY);
+            if (content == CELL_TREE) {
+                wood += TREE_WOOD;
+                burst(o.x, o.y, COL_OK, 8);
+                say("木材 +" + TREE_WOOD);
+            } else {
+                stone += ROCK_STONE;
+                burst(o.x, o.y, COL_DIM, 8);
+                say("石材 +" + ROCK_STONE);
+            }
+            flowDirty = true;
+            return true;
         }
-        for (int i = 0; i < farms.size(); i++) {
-            Farm f = farms.get(i);
-            if (!f.dead && cellCol(f.x) == col && cellRow(f.y) == row) return CELL_FARM;
-        }
-        for (int i = 0; i < sites.size(); i++) {
-            Site s = sites.get(i);
-            if (s.col == col && s.row == row) return CELL_SITE;
-        }
-        return CELL_EMPTY;
+        return false;
     }
 
-    public int demolishRefund(int col, int row) {
+    public int refundWood(int col, int row) {
         int content = cellContent(col, row);
-        if (content == CELL_WALL) return COST_WALL / 2;
-        if (content == CELL_TURRET) return COST_TURRET / 2;
-        if (content == CELL_FARM) return COST_FARM / 2;
+        if (content == CELL_WALL) return COST_WALL_WOOD / 2;
+        if (content == CELL_TURRET) return COST_TURRET_WOOD / 2;
+        if (content == CELL_FARM) return COST_FARM_WOOD / 2;
         if (content == CELL_SITE) {
             for (int i = 0; i < sites.size(); i++) {
                 Site s = sites.get(i);
-                if (s.col == col && s.row == row) {
-                    return s.kind == BUILD_TURRET ? COST_TURRET
-                            : s.kind == BUILD_FARM ? COST_FARM : COST_WALL;
-                }
+                if (s.col == col && s.row == row) return costWood(s.kind);
+            }
+        }
+        return 0;
+    }
+
+    public int refundStone(int col, int row) {
+        int content = cellContent(col, row);
+        if (content == CELL_TURRET) return COST_TURRET_STONE / 2;
+        if (content == CELL_SITE) {
+            for (int i = 0; i < sites.size(); i++) {
+                Site s = sites.get(i);
+                if (s.col == col && s.row == row) return costStone(s.kind);
             }
         }
         return 0;
@@ -1174,14 +1509,18 @@ public class Game {
     /** 拆除已有建筑；工地则取消施工并全额返还。 */
     public boolean demolishAt(int col, int row) {
         if (mode != MODE_PLAY) return false;
-        if (cellContent(col, row) == CELL_BASE) { say("基地不能拆"); return false; }
+        int content = cellContent(col, row);
+        if (content == CELL_BASE) { say("基地不能拆"); return false; }
+        if (content == CELL_TREE || content == CELL_ROCK) { say("树木石头请先采集"); return false; }
         for (int i = 0; i < walls.size(); i++) {
             Wall w = walls.get(i);
             if (cellCol(w.x) == col && cellRow(w.y) == row) {
                 walls.remove(i);
-                scrap += COST_WALL / 2;
+                setCell(col, row, CELL_EMPTY);
+                int rw = COST_WALL_WOOD / 2;
+                wood += rw;
                 burst(w.x, w.y, COL_DIM, 8);
-                say("路障已拆除 +" + (COST_WALL / 2));
+                say("路障已拆除 +木" + rw);
                 return true;
             }
         }
@@ -1189,9 +1528,11 @@ public class Game {
             Turret t = turrets.get(i);
             if (cellCol(t.x) == col && cellRow(t.y) == row) {
                 turrets.remove(i);
-                scrap += COST_TURRET / 2;
+                setCell(col, row, CELL_EMPTY);
+                int rw = COST_TURRET_WOOD / 2, rs = COST_TURRET_STONE / 2;
+                wood += rw; stone += rs;
                 burst(t.x, t.y, COL_DIM, 8);
-                say("炮塔已拆除 +" + (COST_TURRET / 2));
+                say("炮塔已拆除 +木" + rw + " 石" + rs);
                 return true;
             }
         }
@@ -1199,21 +1540,23 @@ public class Game {
             Farm f = farms.get(i);
             if (cellCol(f.x) == col && cellRow(f.y) == row) {
                 farms.remove(i);
-                scrap += COST_FARM / 2;
+                setCell(col, row, CELL_EMPTY);
+                int rw = COST_FARM_WOOD / 2;
+                wood += rw;
                 burst(f.x, f.y, COL_DIM, 8);
-                say("农田已拆除 +" + (COST_FARM / 2));
+                say("农田已拆除 +木" + rw);
                 return true;
             }
         }
         for (int i = 0; i < sites.size(); i++) {
             Site s = sites.get(i);
             if (s.col == col && s.row == row) {
-                int refund = s.kind == BUILD_TURRET ? COST_TURRET
-                        : s.kind == BUILD_FARM ? COST_FARM : COST_WALL;
+                int rw = costWood(s.kind), rs = costStone(s.kind);
                 sites.remove(i);
-                scrap += refund;
+                setCell(col, row, CELL_EMPTY);
+                wood += rw; stone += rs;
                 burst(s.x, s.y, COL_DIM, 8);
-                say("已取消施工 +" + refund);
+                say("已取消施工 +木" + rw + (rs > 0 ? " 石" + rs : ""));
                 return true;
             }
         }
@@ -1240,7 +1583,7 @@ public class Game {
 
     // ---- 存档 ----
     private static final int SAVE_MAGIC = 0x5A534147;   // "ZSAG"
-    private static final int SAVE_VERSION = 1;
+    private static final int SAVE_VERSION = 2;
 
     public byte[] saveState() {
         try {
@@ -1248,7 +1591,8 @@ public class Game {
             DataOutputStream out = new DataOutputStream(bos);
             out.writeInt(SAVE_MAGIC);
             out.writeInt(SAVE_VERSION);
-            out.writeFloat(scrap);
+            out.writeFloat(wood);
+            out.writeFloat(stone);
             out.writeInt(kills);
             out.writeInt(day);
             out.writeFloat(score);
@@ -1262,6 +1606,14 @@ public class Game {
             out.writeFloat(spawnAcc);
             out.writeFloat(spawnRate);
             out.writeFloat(base.hp);
+
+            out.writeInt(obstacles.size());
+            for (int i = 0; i < obstacles.size(); i++) {
+                Obstacle o = obstacles.get(i);
+                out.writeInt(o.row * GRID_COLS + o.col);
+                out.writeByte(o.kind);
+                out.writeByte(o.variant);
+            }
 
             out.writeInt(walls.size());
             for (int i = 0; i < walls.size(); i++) {
@@ -1305,7 +1657,7 @@ public class Game {
                 out.writeFloat(z.x); out.writeFloat(z.y);
                 out.writeFloat(z.hp); out.writeFloat(z.maxHp);
                 out.writeFloat(z.speed); out.writeFloat(z.dmg); out.writeFloat(z.rate);
-                out.writeFloat(z.cd); out.writeInt(z.scrap); out.writeFloat(z.wob);
+                out.writeFloat(z.cd); out.writeInt(z.scoreValue); out.writeFloat(z.wob);
             }
             out.writeInt(queue.size());
             for (int i = 0; i < queue.size(); i++) {
@@ -1330,10 +1682,11 @@ public class Game {
             reset();
             // reset 会生成初始守军和工人，这里清空后按存档恢复
             zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
-            sites.clear(); builders.clear(); units.clear();
+            sites.clear(); builders.clear(); units.clear(); obstacles.clear();
             queue.clear(); particles.clear(); texts.clear(); tracers.clear();
 
-            scrap = in.readFloat();
+            wood = in.readFloat();
+            stone = in.readFloat();
             kills = in.readInt();
             day = in.readInt();
             score = in.readFloat();
@@ -1351,6 +1704,21 @@ public class Game {
             base.hp = in.readFloat();
 
             int n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                int idx = in.readInt();
+                int kind = in.readByte();
+                int variant = in.readByte();
+                Obstacle o = new Obstacle();
+                o.kind = kind;
+                o.variant = variant;
+                o.col = idx % GRID_COLS;
+                o.row = idx / GRID_COLS;
+                o.x = (o.col + 0.5f) * CELL;
+                o.y = (o.row + 0.5f) * CELL;
+                obstacles.add(o);
+            }
+
+            n = in.readInt();
             for (int i = 0; i < n; i++) {
                 Wall w = new Wall();
                 w.x = in.readFloat(); w.y = in.readFloat(); w.hp = in.readFloat();
@@ -1408,7 +1776,7 @@ public class Game {
                 z.x = in.readFloat(); z.y = in.readFloat();
                 z.hp = in.readFloat(); z.maxHp = in.readFloat();
                 z.speed = in.readFloat(); z.dmg = in.readFloat(); z.rate = in.readFloat();
-                z.cd = in.readFloat(); z.scrap = in.readInt(); z.wob = in.readFloat();
+                z.cd = in.readFloat(); z.scoreValue = in.readInt(); z.wob = in.readFloat();
                 z.r = z.type == 0 ? 11f : (z.type == 1 ? 9f : 16f);
                 zombies.add(z);
             }
@@ -1421,6 +1789,8 @@ public class Game {
             buildMode = -1;
             mode = MODE_PLAY;
             shake = 0f;
+            rebuildCellGrid();
+            recomputeFlowField();
             return true;
         } catch (Exception e) {
             reset();
