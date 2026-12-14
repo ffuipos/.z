@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>僵尸围城</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: var(--dsh-font); color: var(--dsh-text); }
+  #stage { position: relative; width: 100%; aspect-ratio: 1 / 1; background: var(--dsh-surface);
+           border: 1px solid var(--dsh-border); border-radius: var(--dsh-radius);
+           overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .hud { position: absolute; top: 8px; left: 8px; right: 8px; pointer-events: none; }
+  .hud .row { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+              font-size: 11px; line-height: 1; color: var(--dsh-text-2); }
+  .tag { padding: 4px 8px; border-radius: 999px; background: var(--dsh-surface);
+         border: 1px solid var(--dsh-border); color: var(--dsh-text); font-variant-numeric: tabular-nums; }
+  .scrap { font-variant-numeric: tabular-nums; }
+  .scrap b { color: var(--dsh-text); font-size: 13px; }
+  .hp { margin-top: 6px; height: 4px; border-radius: 999px; background: var(--dsh-border); overflow: hidden; }
+  .hp i { display: block; height: 100%; width: 100%; background: var(--dsh-success);
+          border-radius: 999px; transition: width .2s linear; }
+  .dock { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+  .btn { flex: 1; min-height: 44px; padding: 0 2px; border-radius: 10px; font: 500 12px/1.15 var(--dsh-font);
+         color: var(--dsh-text); background: var(--dsh-surface); border: 1px solid var(--dsh-border);
+         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+         cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .btn small { font-weight: 400; color: var(--dsh-text-3); font-variant-numeric: tabular-nums; }
+  .btn.on { color: var(--dsh-on-accent); background: var(--dsh-accent); border-color: var(--dsh-accent); }
+  .btn.on small { color: var(--dsh-on-accent); opacity: .8; }
+  .btn[disabled] { opacity: .38; }
+  .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+           justify-content: center; gap: 8px; text-align: center; padding: 24px;
+           background: var(--dsh-bg); background: color-mix(in srgb, var(--dsh-surface) 88%, transparent);
+           backdrop-filter: blur(2px); }
+  .cover.hide { display: none; }
+  .cover h1 { margin: 0; font-size: 20px; letter-spacing: .02em; }
+  .cover p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dsh-text-2); max-width: 260px; }
+  .cover button { margin-top: 8px; min-height: 44px; min-width: 148px; padding: 0 20px; border: 0;
+                  border-radius: 999px; font: 600 14px/1 var(--dsh-font);
+                  color: var(--dsh-on-accent); background: var(--dsh-accent); cursor: pointer; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div class="hud">
+    <div class="row"><span class="tag" id="waveTag">准备</span><span class="scrap"><b id="scrapV">0</b> 废料</span></div>
+    <div class="hp"><i id="hpBar"></i></div>
+  </div>
+  <div class="dock">
+    <button class="btn" data-b="turret">炮塔<small>14</small></button>
+    <button class="btn" data-b="wall">路障<small>7</small></button>
+    <button class="btn" data-b="repair">修基地<small>20</small></button>
+  </div>
+  <div class="cover" id="cover">
+    <h1 id="coverTitle">僵尸围城</h1>
+    <p id="coverText">拖动画布移动，英雄自动射击。<br>僵尸会扑向中央基地，用路障挡住、用炮塔打。<br>废料来自击杀与时间，别让它闲着。</p>
+    <button id="startBtn">开始防守</button>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('c'), g = canvas.getContext('2d');
+  var cover = $('cover'), coverTitle = $('coverTitle'), coverText = $('coverText'), startBtn = $('startBtn');
+  var waveTag = $('waveTag'), scrapV = $('scrapV'), hpBar = $('hpBar');
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.btn'));
+
+  var reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var rnd = function (a, b) { return a + Math.random() * (b - a); };
+  var clamp = function (v, a, b) { return v < a ? a : (v > b ? b : v); };
+
+  var colors = {};
+  function readColors() {
+    var v = function (n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); };
+    colors = {
+      surface: v('--dsh-surface') || '#ffffff',
+      text: v('--dsh-text') || '#111111',
+      text2: v('--dsh-text-2') || '#666666',
+      text3: v('--dsh-text-3') || '#999999',
+      accent: v('--dsh-accent') || '#3b82f6',
+      onAccent: v('--dsh-on-accent') || '#ffffff',
+      border: v('--dsh-border') || '#dddddd',
+      danger: v('--dsh-danger') || '#dc2626',
+      warning: v('--dsh-warning') || '#d97706',
+      success: v('--dsh-success') || '#16a34a'
+    };
+  }
+  function alpha(hex, a) {
+    var h = String(hex).trim();
+    if (!/^#[0-9a-f]{6}$/i.test(h)) return h;
+    return h + Math.round(clamp(a, 0, 1) * 255).toString(16).padStart(2, '0');
+  }
+
+  var W = 0, H = 0, dpr = 1, raf = 0, last = 0, state = 'menu';
+  var base, hero, zombies = [], walls = [], turrets = [], tracers = [], parts = [], texts = [], queue = [];
+  var scrap = 0, kills = 0, score = 0, wave = 0, phase = 'prep', phaseT = 0, spawnT = 0, buildMode = null;
+  var drag = null, keys = {};
+
+  var HERO = { r: 8, speed: 106, hp: 100, dmg: 10, rate: 0.28, range: 142, respawn: 3 };
+  var BASE = { r: 22, hp: 200 };
+  var COST = { turret: 14, wall: 7, repair: 20 };
+  var ZT = {
+    walker: { hp: 22, speed: 30, dmg: 5, r: 9, rate: 1.1, scrap: 3 },
+    runner: { hp: 14, speed: 58, dmg: 5, r: 7.5, rate: 0.8, scrap: 2 },
+    brute: { hp: 88, speed: 19, dmg: 16, r: 14, rate: 1.3, scrap: 8 }
+  };
+
+  /* ---------- 尺寸 ---------- */
+  function fit() {
+    var r = canvas.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var ow = W, oh = H;
+    W = r.width; H = r.height;
+    if (base) {
+      var sx = ow ? W / ow : 1, sy = oh ? H / oh : 1;
+      base.x = W / 2; base.y = H * 0.5;
+      hero.x = clamp(hero.x * sx, 10, W - 10); hero.y = clamp(hero.y * sy, 60, H - 60);
+      zombies.forEach(function (z) { z.x = clamp(z.x * sx, -40, W + 40); z.y = clamp(z.y * sy, -40, H + 40); });
+      walls.concat(turrets).forEach(function (s) { s.x = clamp(s.x * sx, 24, W - 24); s.y = clamp(s.y * sy, 60, H - 60); });
+    }
+  }
+
+  /* ---------- 局面 ---------- */
+  function reset() {
+    base = { x: W / 2, y: H * 0.5, r: BASE.r, hp: BASE.hp, maxHp: BASE.hp, pulse: 0, flash: 0 };
+    hero = { x: base.x + 34, y: base.y + 30, r: HERO.r, hp: HERO.hp, maxHp: HERO.hp,
+             cd: 0, dead: 0, aim: -Math.PI / 2, flash: 0 };
+    zombies = []; walls = []; turrets = []; tracers = []; parts = []; texts = []; queue = [];
+    scrap = 18; kills = 0; score = 0; wave = 0; phase = 'prep'; phaseT = 7; spawnT = 0;
+    buildMode = null; drag = null; keys = {};
+    syncButtons();
+  }
+
+  function say(text) {
+    texts.push({ x: base.x, y: base.y - 44, text: text, t: 1.5, max: 1.5 });
+  }
+
+  function burst(x, y, color, n) {
+    if (reduceMotion) n = Math.min(n, 2);
+    for (var i = 0; i < n; i++) {
+      var a = rnd(0, Math.PI * 2), s = rnd(30, 110);
+      parts.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+                   t: rnd(0.25, 0.5), max: 0.5, size: rnd(1.5, 3), color: color });
+    }
+  }
+
+  /* ---------- 僵尸 ---------- */
+  function wavePlan(n) {
+    var count = Math.round(3 + n * 1.6);
+    var hpMul = 1 + (n - 1) * 0.12;
+    var spMul = Math.min(1 + (n - 1) * 0.035, 1.55);
+    queue = [];
+    for (var i = 0; i < count; i++) {
+      var t = 'walker';
+      if (n >= 2 && Math.random() < Math.min(0.12 + n * 0.05, 0.42)) t = 'runner';
+      if (n >= 4 && Math.random() < Math.min(0.06 + n * 0.04, 0.28)) t = 'brute';
+      queue.push({ t: t, hpMul: hpMul, spMul: spMul, delay: rnd(0.25, 0.9) });
+    }
+  }
+
+  function addZombie(q) {
+    var d = ZT[q.t], edge = Math.floor(rnd(0, 4)), x, y, m = 26;
+    if (edge === 0) { x = rnd(0, W); y = -m; }
+    else if (edge === 1) { x = W + m; y = rnd(0, H); }
+    else if (edge === 2) { x = rnd(0, W); y = H + m; }
+    else { x = -m; y = rnd(0, H); }
+    zombies.push({
+      type: q.t, x: x, y: y, r: d.r,
+      hp: d.hp * q.hpMul, maxHp: d.hp * q.hpMul,
+      speed: d.speed * q.spMul, dmg: d.dmg * (1 + (wave - 1) * 0.04),
+      rate: d.rate, scrap: d.scrap, cd: rnd(0.2, 0.9), flash: 0, wob: rnd(0, 6.28)
+    });
+  }
+
+  function damageZombie(z, dmg) {
+    z.hp -= dmg;
+    z.flash = 1;
+    if (z.hp <= 0 && !z.dead) {
+      z.dead = true;
+      kills++;
+      scrap += z.scrap;
+      score += z.scrap;
+      burst(z.x, z.y, colors.danger, z.type === 'brute' ? 10 : 5);
+    }
+  }
+
+  function hurtHero(dmg) {
+    if (hero.dead > 0) return;
+    hero.hp -= dmg;
+    hero.flash = 1;
+    burst(hero.x, hero.y, colors.accent, 4);
+    if (hero.hp <= 0) {
+      hero.hp = 0; hero.dead = HERO.respawn;
+      burst(hero.x, hero.y, colors.danger, 12);
+      say('英雄阵亡');
+    }
+  }
+
+  function damageBase(dmg) {
+    base.hp -= dmg;
+    base.flash = 1;
+    burst(base.x + rnd(-12, 12), base.y + rnd(-12, 12), colors.danger, 3);
+    if (base.hp <= 0) { base.hp = 0; gameOver(); }
+  }
+
+  function fire(from, target, dmg, rate) {
+    damageZombie(target, dmg);
+    tracers.push({ x1: from.x, y1: from.y, x2: target.x, y2: target.y, t: 0.1, max: 0.1 });
+    if (!reduceMotion) burst(target.x, target.y, colors.warning, 2);
+  }
+
+  function updateHero(dt) {
+    if (hero.dead > 0) { hero.dead -= dt; return; }
+    hero.flash = Math.max(0, hero.flash - dt * 4);
+    var dx = 0, dy = 0, k = 1;
+    if (drag) {
+      dx = drag.x - drag.ox; dy = drag.y - drag.oy;
+      var l = Math.hypot(dx, dy);
+      if (l > 7) { k = Math.min(l, 44) / 44; dx /= l; dy /= l; } else { dx = 0; dy = 0; }
+    } else {
+      if (keys.up) dy -= 1; if (keys.down) dy += 1;
+      if (keys.left) dx -= 1; if (keys.right) dx += 1;
+      var l2 = Math.hypot(dx, dy);
+      if (l2 > 0) { dx /= l2; dy /= l2; } else { k = 0; }
+    }
+    hero.x = clamp(hero.x + dx * HERO.speed * k * dt, hero.r + 2, W - hero.r - 2);
+    hero.y = clamp(hero.y + dy * HERO.speed * k * dt, 54, H - 54);
+
+    var best = null, bd = HERO.range;
+    for (var i = 0; i < zombies.length; i++) {
+      var z = zombies[i], d = Math.hypot(z.x - hero.x, z.y - hero.y);
+      if (d < bd) { bd = d; best = z; }
+    }
+    hero.cd -= dt;
+    if (best) {
+      hero.aim = Math.atan2(best.y - hero.y, best.x - hero.x);
+      if (hero.cd <= 0) { hero.cd = HERO.rate; fire(hero, best, HERO.dmg, HERO.rate); }
+    } else if (hero.cd < 0) { hero.cd = 0; }
+  }
+
+  function updateZombies(dt) {
+    var blockers = walls.concat(turrets);
+    var i, j, z, s;
+    for (i = 0; i < zombies.length; i++) {
+      z = zombies[i];
+      if (z.dead) continue;
+      z.cd -= dt;
+      z.flash = Math.max(0, z.flash - dt * 4);
+      z.wob += dt * 6;
+      if (Math.hypot(base.x - z.x, base.y - z.y) < z.r + base.r + 4) {
+        if (z.cd <= 0) { z.cd = z.rate; damageBase(z.dmg); }
+        continue;
+      }
+      if (hero.dead <= 0 && Math.hypot(hero.x - z.x, hero.y - z.y) < z.r + hero.r + 2) {
+        if (z.cd <= 0) { z.cd = z.rate; hurtHero(z.dmg); }
+      }
+      var blocked = false;
+      for (j = 0; j < blockers.length; j++) {
+        s = blockers[j];
+        if (s.dead) continue;
+        if (Math.hypot(s.x - z.x, s.y - z.y) < z.r + s.r + 2) {
+          blocked = true;
+          if (z.cd <= 0) { z.cd = z.rate; s.hp -= z.dmg; s.flash = 1; if (s.hp <= 0) s.dead = true; }
+          break;
+        }
+      }
+      if (blocked) continue;
+      var sx = base.x - z.x, sy = base.y - z.y, dl = Math.hypot(sx, sy) || 1;
+      z.x += (sx / dl) * z.speed * dt;
+      z.y += (sy / dl) * z.speed * dt;
+    }
+    for (i = 0; i < zombies.length; i++) {
+      var a = zombies[i];
+      if (a.dead) continue;
+      for (j = i + 1; j < zombies.length; j++) {
+        var b = zombies[j];
+        if (b.dead) continue;
+        var dx = b.x - a.x, dy = b.y - a.y, min = a.r + b.r;
+        var d2 = dx * dx + dy * dy;
+        if (d2 > 0.0001 && d2 < min * min) {
+          var d = Math.sqrt(d2), push = (min - d) / 2, ux = dx / d, uy = dy / d;
+          a.x -= ux * push; a.y -= uy * push;
+          b.x += ux * push; b.y += uy * push;
+        }
+      }
+    }
+    for (i = 0; i < zombies.length; i++) {
+      z = zombies[i];
+      z.x = clamp(z.x, -40, W + 40); z.y = clamp(z.y, -40, H + 40);
+    }
+    zombies = zombies.filter(function (q) { return !q.dead; });
+    cleanStructures();
+  }
+
+  function cleanStructures() {
+    var arrs = [walls, turrets];
+    for (var k = 0; k < arrs.length; k++) {
+      var arr = arrs[k], live = [];
+      for (var i = 0; i < arr.length; i++) {
+        var s = arr[i];
+        if (s.dead) { burst(s.x, s.y, colors.text3, 8); }
+        else { s.flash = Math.max(0, s.flash - 0.08); live.push(s); }
+      }
+      arr.length = 0;
+      for (var j = 0; j < live.length; j++) arr.push(live[j]);
+    }
+  }
+
+  function updateTurrets(dt) {
+    for (var i = 0; i < turrets.length; i++) {
+      var t = turrets[i];
+      t.cd -= dt;
+      var best = null, bd = t.range;
+      for (var j = 0; j < zombies.length; j++) {
+        var z = zombies[j];
+        if (z.dead) continue;
+        var d = Math.hypot(z.x - t.x, z.y - t.y);
+        if (d < bd) { bd = d; best = z; }
+      }
+      if (best) {
+        t.aim = Math.atan2(best.y - t.y, best.x - t.x);
+        if (t.cd <= 0) { t.cd = t.rate; fire(t, best, t.dmg, t.rate); }
+      }
+    }
+  }
+
+  function updateWave(dt) {
+    if (phase === 'prep') {
+      phaseT -= dt;
+      base.hp = Math.min(base.maxHp, base.hp + 7 * dt);   // 休整期缓慢修复，清场越快越划算
+      if (phaseT <= 0) {
+        wave++;
+        wavePlan(wave);
+        phase = 'wave';
+        spawnT = 0.4;
+        say('第 ' + wave + ' 波');
+      }
+      return;
+    }
+    if (queue.length) {
+      spawnT -= dt;
+      if (spawnT <= 0 && zombies.length < 80) {
+        var q = queue.shift();
+        addZombie(q);
+        spawnT = q.delay;
+      }
+    } else if (!zombies.length) {
+      var bonus = 6 + wave * 2;
+      scrap += bonus;
+      score += wave * 10;
+      phase = 'prep';
+      phaseT = 8;
+      say('清场 +' + bonus);
+    }
+  }
+
+  /* ---------- 建造 ---------- */
+  function canAfford(c) { return scrap >= c; }
+
+  function tryPlace(x, y) {
+    var cost = COST[buildMode];
+    if (!canAfford(cost)) { say('废料不够'); return false; }
+    var d = Math.hypot(x - base.x, y - base.y);
+    if (d < 42) { say('离基地太近'); return false; }
+    if (d > 130) { say('超出建造范围'); return false; }
+    if (x < 24 || x > W - 24 || y < 62 || y > H - 62) { say('放到战场内'); return false; }
+    var all = walls.concat(turrets);
+    for (var i = 0; i < all.length; i++) {
+      if (Math.hypot(all[i].x - x, all[i].y - y) < 26) { say('这里太挤'); return false; }
+    }
+    if (buildMode === 'turret') {
+      turrets.push({ x: x, y: y, r: 11, hp: 48, maxHp: 48, range: 120, dmg: 7.5, rate: 0.5, cd: 0, aim: -Math.PI / 2, flash: 0 });
+    } else {
+      walls.push({ x: x, y: y, r: 13, hp: 65, maxHp: 65, flash: 0 });
+    }
+    scrap -= cost;
+    buildMode = null;
+    syncButtons();
+    return true;
+  }
+
+  function build(kind) {
+    if (state !== 'play') return;
+    if (kind === 'repair') {
+      if (!canAfford(COST.repair)) { say('废料不够'); return; }
+      if (base.hp >= base.maxHp) { say('基地完好'); return; }
+      scrap -= COST.repair;
+      base.hp = Math.min(base.maxHp, base.hp + 30);
+      burst(base.x, base.y, colors.success, 8);
+      say('基地 +30');
+      syncButtons();
+      return;
+    }
+    buildMode = (buildMode === kind) ? null : kind;
+    syncButtons();
+  }
+
+  function syncButtons() {
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i], kind = b.getAttribute('data-b');
+      var cost = COST[kind];
+      b.classList.toggle('on', buildMode === kind);
+      var disabled = state !== 'play' || !canAfford(cost) || (kind === 'repair' && base && base.hp >= base.maxHp);
+      b.disabled = !!disabled;
+    }
+    if (scrapV) scrapV.textContent = Math.floor(scrap);
+    if (hpBar) hpBar.style.width = (base ? Math.max(0, base.hp / base.maxHp) * 100 : 100) + '%';
+  }
+
+  /* ---------- 主循环 ---------- */
+  function update(dt) {
+    base.pulse += dt;
+    base.flash = Math.max(0, base.flash - dt * 4);
+    scrap += dt * 1.4;
+    updateWave(dt);
+    updateHero(dt);
+    updateZombies(dt);
+    updateTurrets(dt);
+    for (var i = tracers.length - 1; i >= 0; i--) {
+      tracers[i].t -= dt;
+      if (tracers[i].t <= 0) tracers.splice(i, 1);
+    }
+    for (i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vx *= 0.92; p.vy *= 0.92;
+      p.t -= dt;
+      if (p.t <= 0) parts.splice(i, 1);
+    }
+    for (i = texts.length - 1; i >= 0; i--) {
+      texts[i].y -= dt * 16;
+      texts[i].t -= dt;
+      if (texts[i].t <= 0) texts.splice(i, 1);
+    }
+  }
+
+  /* ---------- 绘制 ---------- */
+  function circ(x, y, r) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+  function ring(x, y, r, w, c) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke(); }
+  function rr(x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+
+  function drawArena() {
+    g.fillStyle = colors.surface;
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = alpha(colors.border, 0.5);
+    g.lineWidth = 1;
+    g.beginPath();
+    for (var x = 40; x < W; x += 40) { g.moveTo(x, 0); g.lineTo(x, H); }
+    for (var y = 40; y < H; y += 40) { g.moveTo(0, y); g.lineTo(W, y); }
+    g.stroke();
+
+    if (buildMode) {
+      g.strokeStyle = alpha(colors.accent, 0.35);
+      g.lineWidth = 1;
+      g.setLineDash([4, 5]);
+      ring(base.x, base.y, 130, 1, alpha(colors.accent, 0.3));
+      ring(base.x, base.y, 42, 1, alpha(colors.accent, 0.3));
+      g.setLineDash([]);
+      g.fillStyle = alpha(colors.accent, 0.05);
+      g.beginPath(); g.arc(base.x, base.y, 130, 0, Math.PI * 2); g.fill();
+    }
+
+    // 基地
+    var pulse = 1 + Math.sin(base.pulse * 2.6) * 0.05;
+    g.fillStyle = alpha(colors.accent, 0.12);
+    circ(base.x, base.y, 30 * pulse);
+    g.fillStyle = base.flash > 0.4 ? colors.danger : colors.accent;
+    circ(base.x, base.y, base.r);
+    g.fillStyle = alpha(colors.onAccent, 0.85);
+    circ(base.x, base.y, base.r * 0.42);
+    ring(base.x, base.y, base.r + 4, 1, alpha(colors.accent, 0.5));
+    // 基地血环
+    var ratio = base.hp / base.maxHp;
+    g.strokeStyle = ratio > 0.5 ? alpha(colors.success, 0.9) : alpha(colors.danger, 0.9);
+    g.lineWidth = 2.5;
+    g.beginPath();
+    g.arc(base.x, base.y, base.r + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+    g.stroke();
+  }
+
+  function hpPip(x, y, w, ratio) {
+    g.fillStyle = alpha(colors.border, 0.7);
+    g.fillRect(x - w / 2, y, w, 2);
+    g.fillStyle = ratio > 0.5 ? colors.success : colors.danger;
+    g.fillRect(x - w / 2, y, w * clamp(ratio, 0, 1), 2);
+  }
+
+  function drawStructures() {
+    var i, s;
+    for (i = 0; i < walls.length; i++) {
+      s = walls[i];
+      g.fillStyle = s.flash > 0.4 ? colors.text2 : alpha(colors.text2, 0.75);
+      rr(s.x - s.r, s.y - s.r, s.r * 2, s.r * 2, 4);
+      g.fill();
+      g.strokeStyle = alpha(colors.text, 0.35);
+      g.lineWidth = 1;
+      g.stroke();
+      if (s.hp < s.maxHp) hpPip(s.x, s.y + s.r + 3, s.r * 2, s.hp / s.maxHp);
+    }
+    for (i = 0; i < turrets.length; i++) {
+      var t = turrets[i];
+      g.fillStyle = t.flash > 0.4 ? colors.text2 : alpha(colors.text, 0.85);
+      circ(t.x, t.y, t.r);
+      g.save();
+      g.translate(t.x, t.y);
+      g.rotate(t.aim);
+      g.fillStyle = colors.accent;
+      g.fillRect(0, -2, t.r + 7, 4);
+      g.restore();
+      g.fillStyle = colors.surface;
+      circ(t.x, t.y, 3.2);
+      if (t.hp < t.maxHp) hpPip(t.x, t.y + t.r + 3, t.r * 2, t.hp / t.maxHp);
+    }
+  }
+
+  function drawZombies() {
+    for (var i = 0; i < zombies.length; i++) {
+      var z = zombies[i];
+      var col = z.type === 'runner' ? colors.warning : colors.danger;
+      g.fillStyle = alpha(col, z.flash > 0.4 ? 1 : 0.9);
+      circ(z.x, z.y, z.r);
+      if (z.type === 'brute') ring(z.x, z.y, z.r - 1, 2.5, alpha(colors.surface, 0.7));
+      g.fillStyle = alpha(colors.surface, 0.9);
+      var ex = Math.cos(z.wob) * 2, ey = Math.sin(z.wob) * 2;
+      circ(z.x - z.r * 0.32 + ex, z.y - z.r * 0.2 + ey, 1.6);
+      circ(z.x + z.r * 0.32 + ex, z.y - z.r * 0.2 + ey, 1.6);
+      if (z.hp < z.maxHp) hpPip(z.x, z.y - z.r - 5, z.r * 2, z.hp / z.maxHp);
+    }
+  }
+
+  function drawHero() {
+    if (hero.dead > 0) {
+      g.strokeStyle = alpha(colors.accent, 0.5);
+      g.lineWidth = 1.5;
+      ring(base.x, base.y, 30 + Math.sin(hero.dead * 6) * 4, 1.5, alpha(colors.accent, 0.4));
+      return;
+    }
+    g.fillStyle = alpha(colors.accent, 0.15);
+    circ(hero.x, hero.y, hero.r + 5);
+    g.fillStyle = hero.flash > 0.3 ? colors.surface : colors.accent;
+    circ(hero.x, hero.y, hero.r);
+    g.save();
+    g.translate(hero.x, hero.y);
+    g.rotate(hero.aim);
+    g.fillStyle = alpha(colors.onAccent, 0.9);
+    g.fillRect(2, -1.5, hero.r + 8, 3);
+    g.restore();
+    g.fillStyle = alpha(colors.onAccent, 0.9);
+    circ(hero.x, hero.y, 2.4);
+    if (hero.hp < hero.maxHp) hpPip(hero.x, hero.y - hero.r - 6, hero.r * 2 + 4, hero.hp / hero.maxHp);
+  }
+
+  function drawEffects() {
+    var i;
+    g.lineWidth = 1.5;
+    for (i = 0; i < tracers.length; i++) {
+      var tr = tracers[i];
+      g.strokeStyle = alpha(colors.warning, tr.t / tr.max);
+      g.beginPath(); g.moveTo(tr.x1, tr.y1); g.lineTo(tr.x2, tr.y2); g.stroke();
+    }
+    for (i = 0; i < parts.length; i++) {
+      var p = parts[i];
+      g.fillStyle = alpha(p.color, p.t / p.max);
+      g.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    g.textAlign = 'center';
+    g.font = '600 12px ' + (getComputedStyle(document.body).fontFamily || 'sans-serif');
+    for (i = 0; i < texts.length; i++) {
+      var t = texts[i];
+      g.fillStyle = alpha(colors.text, Math.min(1, t.t / t.max * 1.6));
+      g.fillText(t.text, t.x, t.y);
+    }
+  }
+
+  function drawStick() {
+    if (!drag || state !== 'play' || hero.dead > 0) return;
+    var dx = drag.x - drag.ox, dy = drag.y - drag.oy, l = Math.hypot(dx, dy), m = 44;
+    if (l > m) { dx = dx / l * m; dy = dy / l * m; }
+    g.strokeStyle = alpha(colors.text3, 0.6);
+    g.lineWidth = 1.5;
+    ring(drag.ox, drag.oy, 34, 1.5, alpha(colors.text3, 0.45));
+    g.fillStyle = alpha(colors.accent, 0.75);
+    circ(drag.ox + dx, drag.oy + dy, 15);
+  }
+
+  function draw() {
+    if (!W || !H) return;
+    drawArena();
+    drawStructures();
+    drawZombies();
+    drawHero();
+    drawEffects();
+    drawStick();
+  }
+
+  function syncHud() {
+    if (!base) return;
+    var label = phase === 'prep'
+      ? '准备 ' + Math.ceil(Math.max(0, phaseT)) + 's'
+      : '第 ' + wave + ' 波 · 剩 ' + (zombies.length + queue.length);
+    if (waveTag.textContent !== label) waveTag.textContent = label;
+    var s = Math.floor(scrap);
+    if (scrapV.textContent !== String(s)) scrapV.textContent = s;
+    hpBar.style.width = Math.max(0, base.hp / base.maxHp) * 100 + '%';
+    hpBar.style.background = base.hp / base.maxHp > 0.5 ? colors.success : colors.danger;
+    syncButtonsQuiet();
+  }
+
+  var lastSync = 0;
+  function syncButtonsQuiet() {
+    var now = Date.now();
+    if (now - lastSync < 120) return;
+    lastSync = now;
+    for (var i = 0; i < btns.length; i++) {
+      var b = btns[i], kind = b.getAttribute('data-b'), cost = COST[kind];
+      var dis = state !== 'play' || scrap < cost || (kind === 'repair' && base.hp >= base.maxHp);
+      if (b.disabled !== dis) b.disabled = dis;
+    }
+  }
+
+  function frame(ts) {
+    var dt = Math.max(0, Math.min((ts - last) / 1000, 0.05)); // 一帧最多 50ms，时间戳异常也不会倒流
+    last = ts;
+    if (state === 'play') update(dt);
+    draw();
+    syncHud();
+    raf = requestAnimationFrame(frame);
+  }
+
+  /* ---------- 流程 ---------- */
+  function start() {
+    reset();
+    state = 'play';
+    cover.classList.add('hide');
+    last = performance.now();
+    if (!raf) raf = requestAnimationFrame(frame);
+    syncButtons();
+  }
+
+  function gameOver() {
+    if (state !== 'play') return;
+    state = 'over';
+    buildMode = null;
+    coverTitle.textContent = '基地陷落';
+    coverText.innerHTML = '坚持到第 <b>' + wave + '</b> 波 · 击杀 <b>' + kills + '</b> 只 · 得分 <b>' + Math.round(score) + '</b>';
+    startBtn.textContent = '再来一局';
+    cover.classList.remove('hide');
+    syncButtons();
+  }
+
+  /* ---------- 输入 ---------- */
+  function localPt(e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (state !== 'play') return;
+    if (drag) return;
+    var p = localPt(e);
+    drag = { id: e.pointerId, ox: p.x, oy: p.y, x: p.x, y: p.y, moved: false };
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    e.preventDefault();
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var p = localPt(e);
+    drag.x = p.x; drag.y = p.y;
+    if (Math.hypot(p.x - drag.ox, p.y - drag.oy) > 9) drag.moved = true;
+  });
+
+  function endDrag(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    var d = drag;
+    drag = null;
+    if (!d.moved && buildMode) tryPlace(d.ox, d.oy);
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { build(b.getAttribute('data-b')); });
+  });
+
+  startBtn.addEventListener('click', start);
+
+  var KEYMAP = {
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    w: 'up', a: 'left', s: 'down', d: 'right', W: 'up', A: 'left', S: 'down', D: 'right'
+  };
+  window.addEventListener('keydown', function (e) {
+    var k = KEYMAP[e.key];
+    if (k) { keys[k] = true; e.preventDefault(); }
+    if (e.key === ' ' && state !== 'play') { start(); e.preventDefault(); }
+  });
+  window.addEventListener('keyup', function (e) {
+    var k = KEYMAP[e.key];
+    if (k) keys[k] = false;
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { cancelAnimationFrame(raf); raf = 0; drag = null; }
+    else if (!raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+  });
+
+  new ResizeObserver(function () { fit(); draw(); }).observe(canvas);
+  var st = document.querySelector('style[data-dsh-app]');
+  if (st) {
+    new MutationObserver(function () { readColors(); }).observe(st, { childList: true, characterData: true, subtree: true });
+  }
+
+  readColors();
+  fit();
+  reset();
+  cover.classList.remove('hide');
+  if (!document.hidden) raf = requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
