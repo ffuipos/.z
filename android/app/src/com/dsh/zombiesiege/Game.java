@@ -10,24 +10,30 @@ import java.util.Random;
  */
 public class Game {
 
-    public static final float W = 360f;
-    public static final float H = 360f;
+    // 地图：11 x 17 个正方形格子，每格 50 单位；基地在正中间的格子里
+    public static final float CELL = 50f;
+    public static final int GRID_COLS = 11;
+    public static final int GRID_ROWS = 17;
+    public static final float W = CELL * GRID_COLS;
+    public static final float H = CELL * GRID_ROWS;
 
     public static final int MODE_MENU = 0;
     public static final int MODE_PLAY = 1;
     public static final int MODE_OVER = 2;
 
     // ---- 数值 ----
-    private static final float HERO_R = 8f;
-    private static final float HERO_SPEED = 106f;
+    private static final float HERO_R = 10f;
+    private static final float HERO_SPEED = 132f;
     private static final float HERO_HP = 100f;
     private static final float HERO_DMG = 10f;
     private static final float HERO_RATE = 0.28f;
-    private static final float HERO_RANGE = 142f;
+    private static final float HERO_RANGE = 160f;
     private static final float HERO_RESPAWN = 3f;
 
-    private static final float BASE_R = 22f;
+    private static final float BASE_R = 24f;
     private static final float BASE_HP = 200f;
+    public static final float BUILD_RADIUS = 220f;
+    private static final float STRUCT_R = 23f;
 
     public static final int COST_TURRET = 14;
     public static final int COST_FARM = 12;
@@ -65,18 +71,18 @@ public class Game {
     }
 
     public static class Wall {
-        public float x, y, r = 13f, hp, maxHp = 65f, flash;
+        public float x, y, r = STRUCT_R, hp, maxHp = 65f, flash;
         public boolean dead;
     }
 
     public static class Turret {
-        public float x, y, r = 11f, hp, maxHp = 48f, flash;
-        public float range = 120f, dmg = 7.5f, rate = 0.5f, cd, aim = -1.5708f;
+        public float x, y, r = STRUCT_R, hp, maxHp = 48f, flash;
+        public float range = 130f, dmg = 7.5f, rate = 0.5f, cd, aim = -1.5708f;
         public boolean dead;
     }
 
     public static class Farm {
-        public float x, y, r = 12f, hp, maxHp = 38f, flash;
+        public float x, y, r = STRUCT_R, hp, maxHp = 38f, flash;
         public boolean dead;
     }
 
@@ -203,7 +209,7 @@ public class Game {
         z.type = (int) q[0];
         float hpMul = q[1], spMul = q[2];
         int edge = rnd.nextInt(4);
-        float m = 26f, x, y;
+        float m = 30f, x, y;
         if (edge == 0) { x = rnd(0f, W); y = -m; }
         else if (edge == 1) { x = W + m; y = rnd(0f, H); }
         else if (edge == 2) { x = rnd(0f, W); y = H + m; }
@@ -211,9 +217,9 @@ public class Game {
         z.x = x; z.y = y;
         float hp, speed, dmg, rate;
         int scr;
-        if (z.type == 0) { hp = 22f; speed = 30f; dmg = 5f; rate = 1.1f; z.r = 9f; scr = 3; }
-        else if (z.type == 1) { hp = 14f; speed = 58f; dmg = 5f; rate = 0.8f; z.r = 7.5f; scr = 2; }
-        else { hp = 88f; speed = 19f; dmg = 16f; rate = 1.3f; z.r = 14f; scr = 8; }
+        if (z.type == 0) { hp = 22f; speed = 36f; dmg = 5f; rate = 1.1f; z.r = 11f; scr = 3; }
+        else if (z.type == 1) { hp = 14f; speed = 68f; dmg = 5f; rate = 0.8f; z.r = 9f; scr = 2; }
+        else { hp = 88f; speed = 23f; dmg = 16f; rate = 1.3f; z.r = 16f; scr = 8; }
         z.maxHp = hp * hpMul; z.hp = z.maxHp;
         z.speed = speed * spMul;
         z.dmg = dmg * (1f + (wave - 1) * 0.04f);
@@ -387,7 +393,7 @@ public class Game {
         if (hero.dead > 0) { hero.dead -= dt; return; }
         hero.flash = Math.max(0f, hero.flash - dt * 4f);
         hero.x = clamp(hero.x + moveX * HERO_SPEED * movePower * dt, hero.r + 2f, W - hero.r - 2f);
-        hero.y = clamp(hero.y + moveY * HERO_SPEED * movePower * dt, 54f, H - 54f);
+        hero.y = clamp(hero.y + moveY * HERO_SPEED * movePower * dt, hero.r + 2f, H - hero.r - 2f);
 
         Zombie best = null;
         float bd = HERO_RANGE;
@@ -584,39 +590,60 @@ public class Game {
         buildMode = (buildMode == kind) ? -1 : kind;
     }
 
-    /** 点击战场：建造中则放置，返回是否成功。 */
+    public static int cellCol(float x) { return (int) Math.floor(x / CELL); }
+    public static int cellRow(float y) { return (int) Math.floor(y / CELL); }
+
+    /** 该格子上是否已有建筑（或基地）。 */
+    public boolean cellOccupied(int col, int row) {
+        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
+        if (col == cellCol(base.x) && row == cellRow(base.y)) return true;
+        for (int i = 0; i < walls.size(); i++) {
+            if (cellCol(walls.get(i).x) == col && cellRow(walls.get(i).y) == row) return true;
+        }
+        for (int i = 0; i < turrets.size(); i++) {
+            if (cellCol(turrets.get(i).x) == col && cellRow(turrets.get(i).y) == row) return true;
+        }
+        for (int i = 0; i < farms.size(); i++) {
+            if (cellCol(farms.get(i).x) == col && cellRow(farms.get(i).y) == row) return true;
+        }
+        return false;
+    }
+
+    /** 格子是否在可建造范围内（含空格判断）。 */
+    public boolean cellBuildable(int col, int row) {
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return false;
+        if (cellOccupied(col, row)) return false;
+        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
+        return dist(cx, cy, base.x, base.y) <= BUILD_RADIUS;
+    }
+
+    /** 点击战场：吸附到所在格子并放置当前选中的建筑。 */
     public boolean place(float x, float y) {
         if (mode != MODE_PLAY || buildMode < 0) return false;
+        int col = cellCol(x), row = cellRow(y);
+        if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) { say("点到地图外"); return false; }
+        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
         int cost = buildMode == BUILD_TURRET ? COST_TURRET
                 : buildMode == BUILD_FARM ? COST_FARM : COST_WALL;
         if (!canAfford(cost)) { say("废料不够"); return false; }
-        float d = dist(x, y, base.x, base.y);
+        if (cellOccupied(col, row)) { say("这格已经有东西"); return false; }
+        float d = dist(cx, cy, base.x, base.y);
         if (d < 42f) { say("离基地太近"); return false; }
-        if (d > 130f) { say("超出建造范围"); return false; }
-        if (x < 24f || x > W - 24f || y < 62f || y > H - 62f) { say("放到战场内"); return false; }
-        for (int i = 0; i < walls.size(); i++) {
-            if (dist(walls.get(i).x, walls.get(i).y, x, y) < 26f) { say("这里太挤"); return false; }
-        }
-        for (int i = 0; i < turrets.size(); i++) {
-            if (dist(turrets.get(i).x, turrets.get(i).y, x, y) < 26f) { say("这里太挤"); return false; }
-        }
-        for (int i = 0; i < farms.size(); i++) {
-            if (dist(farms.get(i).x, farms.get(i).y, x, y) < 26f) { say("这里太挤"); return false; }
-        }
+        if (d > BUILD_RADIUS) { say("超出建造范围"); return false; }
         if (buildMode == BUILD_TURRET && turrets.size() >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
         if (buildMode == BUILD_FARM && farms.size() >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
         if (buildMode == BUILD_WALL && walls.size() >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
         if (buildMode == BUILD_TURRET) {
             Turret t = new Turret();
-            t.x = x; t.y = y; t.hp = t.maxHp;
+            t.x = cx; t.y = cy; t.hp = t.maxHp;
             turrets.add(t);
         } else if (buildMode == BUILD_FARM) {
             Farm f = new Farm();
-            f.x = x; f.y = y; f.hp = f.maxHp;
+            f.x = cx; f.y = cy; f.hp = f.maxHp;
             farms.add(f);
         } else {
             Wall w = new Wall();
-            w.x = x; w.y = y; w.hp = w.maxHp;
+            w.x = cx; w.y = cy; w.hp = w.maxHp;
             walls.add(w);
         }
         scrap -= cost;

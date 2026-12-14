@@ -25,7 +25,7 @@ public class GameView extends View {
     private float density;
 
     // 布局
-    private float arenaLeft, arenaTop, arenaSize, scale;
+    private float arenaLeft, arenaTop, arenaW, arenaH, scale;
     private final RectF[] btns = {new RectF(), new RectF(), new RectF(), new RectF()};
     private final RectF startBtn = new RectF();
     private final RectF updateBtn = new RectF();
@@ -40,6 +40,7 @@ public class GameView extends View {
     private static final int BG = 0xFF11161D;
     private static final int SURFACE = 0xFF1B2430;
     private static final int LINE = 0xFF25313F;
+    private static final int CELL_DARK = 0xFF17202B;
     private static final int TEXT = 0xFFEDF2F7;
     private static final int TEXT2 = 0xFFA9B7C6;
     private static final int TEXT3 = 0xFF6E7F91;
@@ -113,24 +114,25 @@ public class GameView extends View {
         float topBar = dp(76), botBar = dp(76);
         float availW = w - dp(16);
         float availH = h - topBar - botBar;
-        arenaSize = Math.min(availW, availH);
-        arenaLeft = (w - arenaSize) / 2f;
-        arenaTop = topBar + Math.max(0, (availH - arenaSize) / 2f);
-        scale = arenaSize / Game.W;
+        scale = Math.min(availW / Game.W, availH / Game.H);
+        arenaW = Game.W * scale;
+        arenaH = Game.H * scale;
+        arenaLeft = (w - arenaW) / 2f;
+        arenaTop = topBar + Math.max(0, (availH - arenaH) / 2f);
 
         int n = btns.length;
         float gap = dp(6);
-        float bw = (arenaSize - dp(16) - (n - 1) * gap) / n;
+        float bw = (arenaW - dp(16) - (n - 1) * gap) / n;
         float by = h - botBar + dp(10);
         float bh = dp(52);
         for (int i = 0; i < n; i++) {
             float bx = arenaLeft + dp(8) + i * (bw + gap);
             btns[i].set(bx, by, bx + bw, by + bh);
         }
-        float sw = Math.min(dp(196), arenaSize - dp(48)), sh = dp(52);
-        float sy = arenaTop + arenaSize * 0.60f;
+        float sw = Math.min(dp(196), arenaW - dp(48)), sh = dp(52);
+        float sy = arenaTop + arenaH * 0.60f;
         startBtn.set((w - sw) / 2f, sy, (w - sw) / 2f + sw, sy + sh);
-        float uw = Math.min(dp(220), arenaSize - dp(48)), uh = dp(40);
+        float uw = Math.min(dp(220), arenaW - dp(48)), uh = dp(40);
         float uy = startBtn.bottom + dp(10);
         updateBtn.set((w - uw) / 2f, uy, (w - uw) / 2f + uw, uy + uh);
     }
@@ -202,31 +204,55 @@ public class GameView extends View {
     }
 
     private void drawArena(Canvas c) {
-        rect.set(arenaLeft, arenaTop, arenaLeft + arenaSize, arenaTop + arenaSize);
+        rect.set(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH);
         p.setStyle(Paint.Style.FILL);
         p.setColor(SURFACE);
         c.drawRoundRect(rect, dp(14), dp(14), p);
 
         c.save();
         c.clipRect(rect);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(1f);
-        stroke.setColor(LINE);
-        float step = 40f * scale;
-        for (float x = arenaLeft + step; x < arenaLeft + arenaSize; x += step) {
-            c.drawLine(x, arenaTop, x, arenaTop + arenaSize, stroke);
+
+        float cellPx = Game.CELL * scale;
+        // 棋盘格底色，突出一个个正方形格子
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(CELL_DARK);
+        for (int row = 0; row < Game.GRID_ROWS; row++) {
+            for (int col = 0; col < Game.GRID_COLS; col++) {
+                if (((row + col) & 1) == 0) continue;
+                c.drawRect(arenaLeft + col * cellPx, arenaTop + row * cellPx,
+                        arenaLeft + (col + 1) * cellPx, arenaTop + (row + 1) * cellPx, p);
+            }
         }
-        for (float y = arenaTop + step; y < arenaTop + arenaSize; y += step) {
-            c.drawLine(arenaLeft, y, arenaLeft + arenaSize, y, stroke);
+
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(dp(1));
+        stroke.setColor(LINE);
+        for (int col = 0; col <= Game.GRID_COLS; col++) {
+            float x = arenaLeft + col * cellPx;
+            c.drawLine(x, arenaTop, x, arenaTop + arenaH, stroke);
+        }
+        for (int row = 0; row <= Game.GRID_ROWS; row++) {
+            float y = arenaTop + row * cellPx;
+            c.drawLine(arenaLeft, y, arenaLeft + arenaW, y, stroke);
         }
 
         if (game.buildMode >= 0) {
+            // 可建造的格子淡淡高亮
             p.setStyle(Paint.Style.FILL);
+            p.setColor(0x1A4EA1FF);
+            for (int row = 0; row < Game.GRID_ROWS; row++) {
+                for (int col = 0; col < Game.GRID_COLS; col++) {
+                    if (!game.cellBuildable(col, row)) continue;
+                    c.drawRect(arenaLeft + col * cellPx + dp(1), arenaTop + row * cellPx + dp(1),
+                            arenaLeft + (col + 1) * cellPx - dp(1), arenaTop + (row + 1) * cellPx - dp(1), p);
+                }
+            }
+            // 建造范围
             p.setColor(0x154EA1FF);
-            c.drawCircle(wx(game.base.x), wy(game.base.y), 130f * scale, p);
+            c.drawCircle(wx(game.base.x), wy(game.base.y), Game.BUILD_RADIUS * scale, p);
             stroke.setColor(0x664EA1FF);
             stroke.setStrokeWidth(dp(1));
-            c.drawCircle(wx(game.base.x), wy(game.base.y), 130f * scale, stroke);
+            c.drawCircle(wx(game.base.x), wy(game.base.y), Game.BUILD_RADIUS * scale, stroke);
             c.drawCircle(wx(game.base.x), wy(game.base.y), 42f * scale, stroke);
         }
 
@@ -292,16 +318,22 @@ public class GameView extends View {
         for (Game.Turret t : game.turrets) {
             float x = wx(t.x), y = wy(t.y), r = t.r * scale;
             p.setStyle(Paint.Style.FILL);
-            p.setColor(t.flash > 0.4f ? TEXT2 : 0xD9EDF2F7);
-            c.drawCircle(x, y, r, p);
+            p.setColor(t.flash > 0.4f ? TEXT2 : 0xFF2C3A4B);
+            rect.set(x - r, y - r, x + r, y + r);
+            c.drawRoundRect(rect, dp(5), dp(5), p);
+            stroke.setColor(0x664EA1FF);
+            stroke.setStrokeWidth(dp(1));
+            c.drawRoundRect(rect, dp(5), dp(5), stroke);
             c.save();
             c.rotate((float) Math.toDegrees(t.aim), x, y);
             p.setColor(ACCENT);
-            c.drawRect(x, y - dp(2), x + r + dp(7), y + dp(2), p);
+            c.drawRect(x - r * 0.15f, y - dp(2.5f), x + r * 1.15f, y + dp(2.5f), p);
             c.restore();
+            p.setColor(ACCENT);
+            c.drawCircle(x, y, r * 0.42f, p);
             p.setColor(SURFACE);
-            c.drawCircle(x, y, dp(3.2f), p);
-            if (t.hp < t.maxHp) hpPip(c, x, y + r + dp(3), t.r * 2f, t.hp / t.maxHp);
+            c.drawCircle(x, y, r * 0.18f, p);
+            if (t.hp < t.maxHp) hpPip(c, x, y - r - dp(5), t.r * 2f, t.hp / t.maxHp);
         }
     }
 
@@ -397,7 +429,7 @@ public class GameView extends View {
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         p.setTextSize(dp(13));
         p.setColor(TEXT2);
-        c.drawText((int) game.scrap + " 废料", arenaLeft + arenaSize, arenaTop - dp(50), p);
+        c.drawText((int) game.scrap + " 废料", arenaLeft + arenaW, arenaTop - dp(50), p);
 
         // 人口 / 粮食
         p.setTextAlign(Paint.Align.LEFT);
@@ -409,10 +441,10 @@ public class GameView extends View {
         p.setTextAlign(Paint.Align.RIGHT);
         float food = game.food;
         p.setColor(food <= 1f ? DANGER : (food < game.population ? WARN : TEXT));
-        c.drawText("粮食 " + (int) food, arenaLeft + arenaSize, arenaTop - dp(29), p);
+        c.drawText("粮食 " + (int) food, arenaLeft + arenaW, arenaTop - dp(29), p);
 
         // 基地血条
-        float barY = arenaTop - dp(20), barW = arenaSize, barH = dp(4);
+        float barY = arenaTop - dp(20), barW = arenaW, barH = dp(4);
         p.setColor(LINE);
         rect.set(arenaLeft, barY, arenaLeft + barW, barY + barH);
         c.drawRoundRect(rect, dp(2), dp(2), p);
@@ -434,9 +466,9 @@ public class GameView extends View {
         } else {
             label = "v" + updater.versionLabel() + " · 最高分 " + game.best;
         }
-        c.drawText(label, arenaLeft, arenaTop + arenaSize + dp(16), p);
+        c.drawText(label, arenaLeft, arenaTop + arenaH + dp(16), p);
         p.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("击杀 " + game.kills, arenaLeft + arenaSize, arenaTop + arenaSize + dp(16), p);
+        c.drawText("击杀 " + game.kills, arenaLeft + arenaW, arenaTop + arenaH + dp(16), p);
     }
 
     private void drawDock(Canvas c) {
@@ -474,11 +506,11 @@ public class GameView extends View {
     private void drawMenu(Canvas c) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xE611161D);
-        rect.set(arenaLeft, arenaTop, arenaLeft + arenaSize, arenaTop + arenaSize);
+        rect.set(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH);
         c.drawRoundRect(rect, dp(14), dp(14), p);
 
-        float cx = arenaLeft + arenaSize / 2f;
-        float cy = arenaTop + arenaSize * 0.26f + dp(8);
+        float cx = arenaLeft + arenaW / 2f;
+        float cy = arenaTop + arenaH * 0.26f + dp(8);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         p.setTextSize(dp(24));
@@ -490,9 +522,9 @@ public class GameView extends View {
         p.setColor(TEXT2);
         String[] lines = {
                 "拖动画布走位，英雄自动开火",
-                "僵尸从四面扑向中央基地",
+                "点击底部选建筑，再点方格放置",
                 "农田产粮，人口吃粮并产废料",
-                "击杀换废料，造炮塔、立路障"
+                "僵尸从四面涌来，守住中央基地"
         };
         for (int i = 0; i < lines.length; i++) {
             c.drawText(lines[i], cx, cy + dp(28 + i * 19), p);
@@ -521,11 +553,11 @@ public class GameView extends View {
     private void drawOver(Canvas c) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(0xEA11161D);
-        rect.set(arenaLeft, arenaTop, arenaLeft + arenaSize, arenaTop + arenaSize);
+        rect.set(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH);
         c.drawRoundRect(rect, dp(14), dp(14), p);
 
-        float cx = arenaLeft + arenaSize / 2f;
-        float cy = arenaTop + arenaSize * 0.24f + dp(8);
+        float cx = arenaLeft + arenaW / 2f;
+        float cy = arenaTop + arenaH * 0.24f + dp(8);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         p.setTextSize(dp(22));
