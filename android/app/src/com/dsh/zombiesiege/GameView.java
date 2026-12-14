@@ -40,7 +40,11 @@ public class GameView extends View {
     private static final int BG = 0xFF11161D;
     private static final int SURFACE = 0xFF1B2430;
     private static final int LINE = 0xFF25313F;
-    private static final int CELL_DARK = 0xFF17202B;
+    private static final int GRASS_A = 0xFF2E4A32;
+    private static final int GRASS_B = 0xFF35553A;
+    private static final int GRASS_NIGHT_A = 0xFF22331F;
+    private static final int GRASS_NIGHT_B = 0xFF263A24;
+    private static final int SITE = 0xFF6B5B3A;
     private static final int TEXT = 0xFFEDF2F7;
     private static final int TEXT2 = 0xFFA9B7C6;
     private static final int TEXT3 = 0xFF6E7F91;
@@ -190,8 +194,10 @@ public class GameView extends View {
         c.save();
         c.translate(shakeX, shakeY);
         drawArena(c);
+        drawSites(c);
         drawStructures(c);
         drawZombies(c);
+        drawBuilders(c);
         drawHero(c);
         drawEffects(c);
         c.restore();
@@ -213,12 +219,14 @@ public class GameView extends View {
         c.clipRect(rect);
 
         float cellPx = Game.CELL * scale;
-        // 棋盘格底色，突出一个个正方形格子
+        // 草地：交错深浅的绿色格子，入夜后整体压暗
+        boolean night = game.night;
+        int ga = night ? GRASS_NIGHT_A : GRASS_A;
+        int gb = night ? GRASS_NIGHT_B : GRASS_B;
         p.setStyle(Paint.Style.FILL);
-        p.setColor(CELL_DARK);
         for (int row = 0; row < Game.GRID_ROWS; row++) {
             for (int col = 0; col < Game.GRID_COLS; col++) {
-                if (((row + col) & 1) == 0) continue;
+                p.setColor((((row + col) & 1) == 0) ? ga : gb);
                 c.drawRect(arenaLeft + col * cellPx, arenaTop + row * cellPx,
                         arenaLeft + (col + 1) * cellPx, arenaTop + (row + 1) * cellPx, p);
             }
@@ -226,7 +234,7 @@ public class GameView extends View {
 
         stroke.setStyle(Paint.Style.STROKE);
         stroke.setStrokeWidth(dp(1));
-        stroke.setColor(LINE);
+        stroke.setColor(0x33FFFFFF);
         for (int col = 0; col <= Game.GRID_COLS; col++) {
             float x = arenaLeft + col * cellPx;
             c.drawLine(x, arenaTop, x, arenaTop + arenaH, stroke);
@@ -337,6 +345,58 @@ public class GameView extends View {
         }
     }
 
+    private void drawSites(Canvas c) {
+        for (Game.Site s : game.sites) {
+            float x = wx(s.x), y = wy(s.y), r = s.r * scale;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(withAlpha(SITE, 0.55f));
+            rect.set(x - r, y - r, x + r, y + r);
+            c.drawRoundRect(rect, dp(5), dp(5), p);
+            stroke.setColor(s.flash > 0.1f ? ACCENT : 0x66FFFFFF);
+            stroke.setStrokeWidth(dp(1.2f));
+            c.drawRoundRect(rect, dp(5), dp(5), stroke);
+
+            // 进度环
+            stroke.setColor(ACCENT);
+            stroke.setStrokeWidth(dp(3));
+            rect.set(x - r * 0.62f, y - r * 0.62f, x + r * 0.62f, y + r * 0.62f);
+            c.drawArc(rect, -90f, 360f * clamp01(s.progress), false, stroke);
+
+            // 小图标：炮塔 / 农田 / 路障
+            p.setColor(0xCCFFFFFF);
+            if (s.kind == Game.BUILD_TURRET) {
+                c.drawCircle(x, y, dp(4), p);
+            } else if (s.kind == Game.BUILD_FARM) {
+                rect.set(x - dp(5), y - dp(5), x + dp(5), y + dp(5));
+                c.drawRect(rect, p);
+            } else {
+                rect.set(x - dp(6), y - dp(2), x + dp(6), y + dp(2));
+                c.drawRect(rect, p);
+            }
+        }
+    }
+
+    private void drawBuilders(Canvas c) {
+        for (Game.Builder b : game.builders) {
+            float x = wx(b.x), y = wy(b.y), r = b.r * scale;
+            boolean working = b.target != null
+                    && Math.hypot(b.x - b.target.x, b.y - b.target.y) <= Game.CELL * 0.5f;
+            float bob = working ? (float) Math.abs(Math.sin(b.phase * 2.2f)) * dp(1.6f) : 0f;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x33F2A93B);
+            c.drawCircle(x, y - bob, r + dp(3), p);
+            p.setColor(WARN);
+            c.drawCircle(x, y - bob, r, p);
+            p.setColor(0xFF3A2E12);
+            c.drawCircle(x, y - bob, r * 0.38f, p);
+            if (working) {
+                stroke.setColor(0x99F2A93B);
+                stroke.setStrokeWidth(dp(1));
+                c.drawCircle(x, y - bob, r + dp(6), stroke);
+            }
+        }
+    }
+
     private void drawZombies(Canvas c) {
         for (Game.Zombie z : game.zombies) {
             float x = wx(z.x), y = wy(z.y), r = z.r * scale;
@@ -443,8 +503,17 @@ public class GameView extends View {
         p.setColor(food <= 1f ? DANGER : (food < game.population ? WARN : TEXT));
         c.drawText("粮食 " + (int) food, arenaLeft + arenaW, arenaTop - dp(29), p);
 
+        // 一天进度（入夜后进度条变色）
+        float dayY = arenaTop - dp(17), dayW = arenaW, dayH = dp(3);
+        p.setColor(withAlpha(LINE, 0.8f));
+        rect.set(arenaLeft, dayY, arenaLeft + dayW, dayY + dayH);
+        c.drawRoundRect(rect, dp(2), dp(2), p);
+        p.setColor(game.night ? WARN : OK);
+        rect.set(arenaLeft, dayY, arenaLeft + dayW * clamp01(game.dayProgress()), dayY + dayH);
+        c.drawRoundRect(rect, dp(2), dp(2), p);
+
         // 基地血条
-        float barY = arenaTop - dp(20), barW = arenaW, barH = dp(4);
+        float barY = arenaTop - dp(25), barW = arenaW, barH = dp(4);
         p.setColor(LINE);
         rect.set(arenaLeft, barY, arenaLeft + barW, barY + barH);
         c.drawRoundRect(rect, dp(2), dp(2), p);
@@ -460,9 +529,8 @@ public class GameView extends View {
         p.setColor(TEXT3);
         String label;
         if (game.mode == Game.MODE_PLAY) {
-            label = game.prep
-                    ? "准备 " + Math.max(0, (int) Math.ceil(game.phaseT)) + "s"
-                    : "第 " + game.wave + " 波 · 剩 " + (game.zombies.size());
+            label = "第 " + game.day + " 天 · " + (game.night ? "夜晚" : "白天")
+                    + " · 僵尸 " + game.zombies.size();
         } else {
             label = "v" + updater.versionLabel() + " · 最高分 " + game.best;
         }
@@ -522,9 +590,9 @@ public class GameView extends View {
         p.setColor(TEXT2);
         String[] lines = {
                 "拖动画布走位，英雄自动开火",
-                "点击底部选建筑，再点方格放置",
-                "农田产粮，人口吃粮并产废料",
-                "僵尸从四面涌来，守住中央基地"
+                "选建筑点草地格子，工人会来施工",
+                "一天 3 分钟，入夜后僵尸变多",
+                "农田产粮，人口吃粮并产废料"
         };
         for (int i = 0; i < lines.length; i++) {
             c.drawText(lines[i], cx, cy + dp(28 + i * 19), p);
@@ -567,7 +635,7 @@ public class GameView extends View {
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         p.setTextSize(dp(13));
         p.setColor(TEXT2);
-        c.drawText("撑到第 " + game.wave + " 波", cx, cy + dp(28), p);
+        c.drawText("坚持到第 " + game.day + " 天", cx, cy + dp(28), p);
         c.drawText("击杀 " + game.kills + " · 人口 " + game.population, cx, cy + dp(50), p);
         p.setColor(TEXT3);
         p.setTextSize(dp(12));

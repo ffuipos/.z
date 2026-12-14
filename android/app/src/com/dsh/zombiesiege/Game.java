@@ -35,10 +35,10 @@ public class Game {
     public static final float BUILD_RADIUS = 220f;
     private static final float STRUCT_R = 23f;
 
-    public static final int COST_TURRET = 14;
-    public static final int COST_FARM = 12;
-    public static final int COST_WALL = 7;
-    public static final int COST_REPAIR = 20;
+    public static final int COST_TURRET = 18;
+    public static final int COST_FARM = 16;
+    public static final int COST_WALL = 10;
+    public static final int COST_REPAIR = 24;
 
     public static final int MAX_WALLS = 6;
     public static final int MAX_TURRETS = 8;
@@ -49,9 +49,20 @@ public class Game {
     public static final int BUILD_WALL = 2;
     public static final int BUILD_REPAIR = 3;
 
-    private static final float PREP_TIME = 7f;
-    private static final float PREP_HEAL = 7f;     // 休整期每秒自愈
-    private static final float SCRAP_RATE = 1.4f;  // 每秒基础废料
+    // 一天 3 分钟：白天僵尸零星来袭，最后一段时间入夜，攻势加强
+    public static final float DAY_LENGTH = 180f;
+    public static final float NIGHT_START = 0.68f;   // 一天的 68% 后入夜
+
+    private static final float DAY_HEAL = 30f;       // 每天结算修复基地
+    private static final float SCRAP_RATE = 1.0f;    // 每秒基础废料
+
+    // 建筑工人：会把材料搬到位并施工，建筑需要时间才能建成
+    public static final int START_BUILDERS = 2;
+    public static final int MAX_BUILDERS = 4;
+    public static final float BUILDER_SPEED = 92f;
+    public static final float WORK_WALL = 7f;      // 工人工时
+    public static final float WORK_FARM = 10f;
+    public static final float WORK_TURRET = 12f;
 
     // ---- 人口 / 粮食 ----
     public static final int START_POP = 6;
@@ -86,6 +97,22 @@ public class Game {
         public boolean dead;
     }
 
+    /** 工地：工人到位后按工时推进，进度满了才变成真正的建筑。 */
+    public static class Site {
+        public int kind;
+        public int col, row;
+        public float x, y, r = STRUCT_R;
+        public float progress;     // 0..1
+        public float work;         // 需要的工人工时
+        public float flash;
+    }
+
+    public static class Builder {
+        public float x, y, r = 7f, aim;
+        public float phase;
+        public Site target;
+    }
+
     public static class Particle {
         public float x, y, vx, vy, t, max, size;
         public int color;
@@ -115,6 +142,8 @@ public class Game {
     public final ArrayList<Wall> walls = new ArrayList<>();
     public final ArrayList<Turret> turrets = new ArrayList<>();
     public final ArrayList<Farm> farms = new ArrayList<>();
+    public final ArrayList<Site> sites = new ArrayList<>();
+    public final ArrayList<Builder> builders = new ArrayList<>();
     public final ArrayList<Particle> particles = new ArrayList<>();
     public final ArrayList<FloatText> texts = new ArrayList<>();
     public final ArrayList<Tracer> tracers = new ArrayList<>();
@@ -125,20 +154,22 @@ public class Game {
 
     public int mode = MODE_MENU;
     public float scrap = 18f;
-    public int kills, wave, best;
+    public int kills, day, best;
     public int population = START_POP;
     public float food = START_FOOD;
     public float starveT;
     public String overTitle = "基地陷落";
     public float score;
-    public boolean prep = true;
-    public float phaseT = PREP_TIME;
-    public float spawnT;
+    public float dayT;              // 当天已过秒数
+    public boolean night;
+    public int builderCount = START_BUILDERS;
+    private float spawnAcc;
+    private float spawnRate;
     public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 农田 / 2 路障
     public float shake;
 
     public interface Listener {
-        void onBaseDestroyed(int wave, int kills, int score);
+        void onBaseDestroyed(int day, int kills, int score);
     }
 
     public Listener listener;
@@ -153,12 +184,20 @@ public class Game {
         hero.x = base.x + 34f;
         hero.y = base.y + 30f;
         zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
+        sites.clear(); builders.clear();
         particles.clear(); texts.clear(); tracers.clear(); queue.clear();
-        scrap = 18f; kills = 0; score = 0; wave = 0;
+        scrap = 18f; kills = 0; score = 0; day = 1;
         population = START_POP; food = START_FOOD; starveT = 0f;
         overTitle = "基地陷落";
-        prep = true; phaseT = PREP_TIME; spawnT = 0f;
+        dayT = 0f; night = false; builderCount = START_BUILDERS; spawnAcc = 0f;
         buildMode = -1; mode = MODE_MENU; shake = 0f;
+        for (int i = 0; i < builderCount; i++) {
+            Builder b = new Builder();
+            b.x = base.x + rnd(-18f, 18f);
+            b.y = base.y + 34f + rnd(-8f, 8f);
+            b.phase = rnd(0f, 6.28f);
+            builders.add(b);
+        }
     }
 
     public void start() {
@@ -191,17 +230,18 @@ public class Game {
     }
 
     // ---- 僵尸 ----
-    private void wavePlan(int n) {
-        int count = Math.round(3 + n * 1.6f);
-        float hpMul = 1f + (n - 1) * 0.12f;
-        float spMul = Math.min(1f + (n - 1) * 0.035f, 1.55f);
+    private void dayPlan(int d) {
+        int count = Math.round(7 + d * 7f);
+        float hpMul = 1f + (d - 1) * 0.18f;
+        float spMul = Math.min(1f + (d - 1) * 0.03f, 1.5f);
         queue.clear();
         for (int i = 0; i < count; i++) {
             int t = 0;
-            if (n >= 2 && rnd.nextFloat() < Math.min(0.12f + n * 0.05f, 0.42f)) t = 1;
-            if (n >= 4 && rnd.nextFloat() < Math.min(0.06f + n * 0.04f, 0.28f)) t = 2;
+            if (d >= 2 && rnd.nextFloat() < Math.min(0.12f + d * 0.05f, 0.42f)) t = 1;
+            if (d >= 3 && rnd.nextFloat() < Math.min(0.05f + d * 0.04f, 0.28f)) t = 2;
             queue.add(new float[]{t, hpMul, spMul, rnd(0.25f, 0.9f)});
         }
+        spawnRate = count / DAY_LENGTH;
     }
 
     private void addZombie(float[] q) {
@@ -217,12 +257,12 @@ public class Game {
         z.x = x; z.y = y;
         float hp, speed, dmg, rate;
         int scr;
-        if (z.type == 0) { hp = 22f; speed = 36f; dmg = 5f; rate = 1.1f; z.r = 11f; scr = 3; }
-        else if (z.type == 1) { hp = 14f; speed = 68f; dmg = 5f; rate = 0.8f; z.r = 9f; scr = 2; }
-        else { hp = 88f; speed = 23f; dmg = 16f; rate = 1.3f; z.r = 16f; scr = 8; }
+        if (z.type == 0) { hp = 24f; speed = 36f; dmg = 9f; rate = 1.0f; z.r = 11f; scr = 3; }
+        else if (z.type == 1) { hp = 15f; speed = 68f; dmg = 7f; rate = 0.7f; z.r = 9f; scr = 2; }
+        else { hp = 88f; speed = 23f; dmg = 20f; rate = 1.2f; z.r = 16f; scr = 8; }
         z.maxHp = hp * hpMul; z.hp = z.maxHp;
         z.speed = speed * spMul;
-        z.dmg = dmg * (1f + (wave - 1) * 0.04f);
+        z.dmg = dmg * (1f + (day - 1) * 0.04f);
         z.rate = rate;
         z.scrap = scr;
         z.cd = rnd(0.2f, 0.9f);
@@ -291,7 +331,7 @@ public class Game {
         buildMode = -1;
         overTitle = title;
         if ((int) score > best) best = (int) score;
-        if (listener != null) listener.onBaseDestroyed(wave, kills, (int) score);
+        if (listener != null) listener.onBaseDestroyed(day, kills, (int) score);
     }
 
     // ---- 每帧 ----
@@ -305,9 +345,11 @@ public class Game {
         }
         scrap += dt * (SCRAP_RATE + population * SCRAP_PER_POP);
         updateFood(dt);
-        updateWave(dt);
+        updateDay(dt);
         updateHero(dt);
+        updateBuilders(dt);
         updateZombies(dt);
+        updateSites(dt);
         updateTurrets(dt);
         updateEffects(dt);
     }
@@ -350,40 +392,128 @@ public class Game {
         }
     }
 
-    private void updateWave(float dt) {
-        if (prep) {
-            phaseT -= dt;
-            base.hp = Math.min(base.maxHp, base.hp + PREP_HEAL * dt);
-            if (phaseT <= 0) {
-                wave++;
-                wavePlan(wave);
-                prep = false;
-                spawnT = 0.4f;
-                say("第 " + wave + " 波");
-            }
-            return;
+    private void updateDay(float dt) {
+        if (queue.isEmpty() && dayT <= 0f) {
+            dayPlan(day);          // 新的一天：排好当天的僵尸
         }
-        if (!queue.isEmpty()) {
-            spawnT -= dt;
-            if (spawnT <= 0 && zombies.size() < 80) {
-                float[] q = queue.remove(0);
-                addZombie(q);
-                spawnT = q[3];
-            }
-        } else if (zombies.isEmpty()) {
-            int bonus = 6 + wave * 2;
-            scrap += bonus;
-            food += CLEAR_FOOD;
-            score += wave * 10;
-            prep = true;
-            phaseT = 8f;
-            boolean grew = false;
-            if (population < POP_CAP && food >= 12f) {
-                population++;
-                grew = true;
-            }
-            say(grew ? "清场 +" + bonus + " · 收留 +1 人" : "清场 +" + bonus);
+        dayT += dt;
+        float p = dayT / DAY_LENGTH;
+        night = p >= NIGHT_START;
+
+        // 白天零星，入夜后密度明显变高
+        float mult = night ? 2.2f : 1f;
+        spawnAcc += spawnRate * mult * dt;
+        while (spawnAcc >= 1f && !queue.isEmpty() && zombies.size() < 110) {
+            spawnAcc -= 1f;
+            addZombie(queue.remove(0));
         }
+
+        if (dayT >= DAY_LENGTH) {
+            endDay();
+        }
+    }
+
+    private void endDay() {
+        // 天亮：当天的僵尸潮结束，但没清掉的僵尸会留下来继续围攻
+        queue.clear();
+        spawnAcc = 0f;
+        dayT = 0f;
+        night = false;
+
+        int bonus = 8 + day * 3;
+        scrap += bonus;
+        food += CLEAR_FOOD;
+        score += day * 12;
+        base.hp = Math.min(base.maxHp, base.hp + DAY_HEAL);
+
+        boolean grew = false;
+        if (population < POP_CAP && food >= 12f) {
+            population++;
+            grew = true;
+            if (builderCount < MAX_BUILDERS && builderCount < population) {
+                builderCount++;
+                Builder b = new Builder();
+                b.x = base.x + rnd(-18f, 18f);
+                b.y = base.y + 30f;
+                b.phase = rnd(0f, 6.28f);
+                builders.add(b);
+            }
+        }
+        say("第 " + day + " 天结束 +" + bonus + (grew ? " · 收留 1 人" : ""));
+        day++;
+    }
+
+    // ---- 建造：工人施工 ----
+    private void updateBuilders(float dt) {
+        for (int i = 0; i < builders.size(); i++) {
+            Builder b = builders.get(i);
+            b.phase += dt * 4f;
+            Site best = null;
+            float bd = Float.MAX_VALUE;
+            for (int j = 0; j < sites.size(); j++) {
+                Site s = sites.get(j);
+                float d = dist(b.x, b.y, s.x, s.y);
+                if (d < bd) { bd = d; best = s; }
+            }
+            b.target = best;
+            float tx, ty;
+            if (best != null && bd > CELL * 0.45f) {
+                tx = best.x; ty = best.y;
+            } else if (best == null) {
+                // 没活儿就回基地附近待命
+                double a = b.phase * 0.25 + i * 1.7;
+                tx = base.x + (float) Math.cos(a) * 30f;
+                ty = base.y + 34f + (float) Math.sin(a) * 10f;
+            } else {
+                continue;   // 已在工地，工作站着干
+            }
+            float dx = tx - b.x, dy = ty - b.y;
+            float d = (float) Math.sqrt(dx * dx + dy * dy);
+            if (d > 1f) {
+                b.aim = (float) Math.atan2(dy, dx);
+                b.x += dx / d * BUILDER_SPEED * dt;
+                b.y += dy / d * BUILDER_SPEED * dt;
+            }
+        }
+    }
+
+    private void updateSites(float dt) {
+        for (int i = sites.size() - 1; i >= 0; i--) {
+            Site s = sites.get(i);
+            int workers = 0;
+            for (int j = 0; j < builders.size(); j++) {
+                Builder b = builders.get(j);
+                if (dist(b.x, b.y, s.x, s.y) <= CELL * 0.5f) workers++;
+            }
+            if (workers > 0) {
+                s.progress += dt * workers / s.work;
+                s.flash = Math.min(1f, s.flash + dt * 3f);
+            } else {
+                s.flash = Math.max(0f, s.flash - dt * 3f);
+            }
+            if (s.progress >= 1f) {
+                completeSite(s);
+                sites.remove(i);
+            }
+        }
+    }
+
+    private void completeSite(Site s) {
+        if (s.kind == BUILD_TURRET) {
+            Turret t = new Turret();
+            t.x = s.x; t.y = s.y; t.hp = t.maxHp;
+            turrets.add(t);
+        } else if (s.kind == BUILD_FARM) {
+            Farm f = new Farm();
+            f.x = s.x; f.y = s.y; f.hp = f.maxHp;
+            farms.add(f);
+        } else {
+            Wall w = new Wall();
+            w.x = s.x; w.y = s.y; w.hp = w.maxHp;
+            walls.add(w);
+        }
+        burst(s.x, s.y, COL_OK, 8);
+        say(s.kind == BUILD_TURRET ? "炮塔建成" : s.kind == BUILD_FARM ? "农田建成" : "路障建成");
     }
 
     // 由视图传入：摇杆方向（单位向量，可能为 0）与力度
@@ -606,6 +736,9 @@ public class Game {
         for (int i = 0; i < farms.size(); i++) {
             if (cellCol(farms.get(i).x) == col && cellRow(farms.get(i).y) == row) return true;
         }
+        for (int i = 0; i < sites.size(); i++) {
+            if (sites.get(i).col == col && sites.get(i).row == row) return true;
+        }
         return false;
     }
 
@@ -630,26 +763,30 @@ public class Game {
         float d = dist(cx, cy, base.x, base.y);
         if (d < 42f) { say("离基地太近"); return false; }
         if (d > BUILD_RADIUS) { say("超出建造范围"); return false; }
-        if (buildMode == BUILD_TURRET && turrets.size() >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
-        if (buildMode == BUILD_FARM && farms.size() >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
-        if (buildMode == BUILD_WALL && walls.size() >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
-        if (buildMode == BUILD_TURRET) {
-            Turret t = new Turret();
-            t.x = cx; t.y = cy; t.hp = t.maxHp;
-            turrets.add(t);
-        } else if (buildMode == BUILD_FARM) {
-            Farm f = new Farm();
-            f.x = cx; f.y = cy; f.hp = f.maxHp;
-            farms.add(f);
-        } else {
-            Wall w = new Wall();
-            w.x = cx; w.y = cy; w.hp = w.maxHp;
-            walls.add(w);
-        }
+        if (buildMode == BUILD_TURRET && turrets.size() + countSites(BUILD_TURRET) >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
+        if (buildMode == BUILD_FARM && farms.size() + countSites(BUILD_FARM) >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
+        if (buildMode == BUILD_WALL && walls.size() + countSites(BUILD_WALL) >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
+
+        Site s = new Site();
+        s.kind = buildMode;
+        s.col = col; s.row = row;
+        s.x = cx; s.y = cy;
+        s.work = buildMode == BUILD_TURRET ? WORK_TURRET
+                : buildMode == BUILD_FARM ? WORK_FARM : WORK_WALL;
+        sites.add(s);
         scrap -= cost;
         buildMode = -1;
+        say("工人前往施工");
         return true;
     }
+
+    private int countSites(int kind) {
+        int n = 0;
+        for (int i = 0; i < sites.size(); i++) if (sites.get(i).kind == kind) n++;
+        return n;
+    }
+
+    public float dayProgress() { return dayT / DAY_LENGTH; }
 
     // 配色（渲染层与粒子共用）
     public static final int COL_DANGER = 0xFFE0574C;
