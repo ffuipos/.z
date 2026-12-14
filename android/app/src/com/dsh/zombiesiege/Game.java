@@ -74,6 +74,14 @@ public class Game {
     public static final int BUILD_WALL = 2;
     public static final int BUILD_REPAIR = 3;
 
+    // 格子里的内容
+    public static final int CELL_EMPTY = -1;
+    public static final int CELL_BASE = 0;
+    public static final int CELL_WALL = 1;
+    public static final int CELL_TURRET = 2;
+    public static final int CELL_FARM = 3;
+    public static final int CELL_SITE = 4;
+
     // 一天 3 分钟：白天僵尸零星来袭，最后一段时间入夜，攻势加强
     public static final float DAY_LENGTH = 180f;
     public static final float NIGHT_START = 0.68f;   // 一天的 68% 后入夜
@@ -1123,6 +1131,94 @@ public class Game {
         scrap -= cost;
         say("工人前往施工");
         return true;
+    }
+
+    public int cellContent(int col, int row) {
+        if (col == cellCol(base.x) && row == cellRow(base.y)) return CELL_BASE;
+        for (int i = 0; i < walls.size(); i++) {
+            Wall w = walls.get(i);
+            if (!w.dead && cellCol(w.x) == col && cellRow(w.y) == row) return CELL_WALL;
+        }
+        for (int i = 0; i < turrets.size(); i++) {
+            Turret t = turrets.get(i);
+            if (!t.dead && cellCol(t.x) == col && cellRow(t.y) == row) return CELL_TURRET;
+        }
+        for (int i = 0; i < farms.size(); i++) {
+            Farm f = farms.get(i);
+            if (!f.dead && cellCol(f.x) == col && cellRow(f.y) == row) return CELL_FARM;
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            Site s = sites.get(i);
+            if (s.col == col && s.row == row) return CELL_SITE;
+        }
+        return CELL_EMPTY;
+    }
+
+    public int demolishRefund(int col, int row) {
+        int content = cellContent(col, row);
+        if (content == CELL_WALL) return COST_WALL / 2;
+        if (content == CELL_TURRET) return COST_TURRET / 2;
+        if (content == CELL_FARM) return COST_FARM / 2;
+        if (content == CELL_SITE) {
+            for (int i = 0; i < sites.size(); i++) {
+                Site s = sites.get(i);
+                if (s.col == col && s.row == row) {
+                    return s.kind == BUILD_TURRET ? COST_TURRET
+                            : s.kind == BUILD_FARM ? COST_FARM : COST_WALL;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** 拆除已有建筑；工地则取消施工并全额返还。 */
+    public boolean demolishAt(int col, int row) {
+        if (mode != MODE_PLAY) return false;
+        if (cellContent(col, row) == CELL_BASE) { say("基地不能拆"); return false; }
+        for (int i = 0; i < walls.size(); i++) {
+            Wall w = walls.get(i);
+            if (cellCol(w.x) == col && cellRow(w.y) == row) {
+                walls.remove(i);
+                scrap += COST_WALL / 2;
+                burst(w.x, w.y, COL_DIM, 8);
+                say("路障已拆除 +" + (COST_WALL / 2));
+                return true;
+            }
+        }
+        for (int i = 0; i < turrets.size(); i++) {
+            Turret t = turrets.get(i);
+            if (cellCol(t.x) == col && cellRow(t.y) == row) {
+                turrets.remove(i);
+                scrap += COST_TURRET / 2;
+                burst(t.x, t.y, COL_DIM, 8);
+                say("炮塔已拆除 +" + (COST_TURRET / 2));
+                return true;
+            }
+        }
+        for (int i = 0; i < farms.size(); i++) {
+            Farm f = farms.get(i);
+            if (cellCol(f.x) == col && cellRow(f.y) == row) {
+                farms.remove(i);
+                scrap += COST_FARM / 2;
+                burst(f.x, f.y, COL_DIM, 8);
+                say("农田已拆除 +" + (COST_FARM / 2));
+                return true;
+            }
+        }
+        for (int i = 0; i < sites.size(); i++) {
+            Site s = sites.get(i);
+            if (s.col == col && s.row == row) {
+                int refund = s.kind == BUILD_TURRET ? COST_TURRET
+                        : s.kind == BUILD_FARM ? COST_FARM : COST_WALL;
+                sites.remove(i);
+                scrap += refund;
+                burst(s.x, s.y, COL_DIM, 8);
+                say("已取消施工 +" + refund);
+                return true;
+            }
+        }
+        say("这里没有可拆的建筑");
+        return false;
     }
 
     /** 兼容旧接口：吸附到格子并放置当前选中的建筑。 */

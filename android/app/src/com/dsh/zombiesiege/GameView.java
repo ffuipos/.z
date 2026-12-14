@@ -584,51 +584,78 @@ public class GameView extends View {
         stroke.setStrokeWidth(dp(1));
         c.drawRoundRect(panelRect, dp(12), dp(12), stroke);
 
+        int content = panelMode == 3 ? game.cellContent(selCol, selRow) : Game.CELL_EMPTY;
+        String label;
+        if (panelMode == 1) label = "选择建筑";
+        else if (panelMode == 2) label = "修复基地";
+        else label = content == Game.CELL_SITE ? "取消施工" : "拆除建筑";
+
         p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         p.setTextSize(dp(11.5f));
         p.setColor(TEXT2);
-        String label = panelMode == 1 ? "选择建筑" : "修复基地";
         c.drawText(label, panelRect.left + dp(12), panelRect.top + dp(15), p);
 
         int n = panelMode == 1 ? 4 : 2;
         String[] names;
-        int[] costs;
+        String[] subs;
         if (panelMode == 1) {
             names = new String[]{"炮塔", "农田", "路障", "取消"};
-            costs = new int[]{Game.COST_TURRET, Game.COST_FARM, Game.COST_WALL, 0};
-        } else {
+            subs = new String[]{
+                    Game.COST_TURRET + " 废料",
+                    Game.COST_FARM + " 废料",
+                    Game.COST_WALL + " 废料",
+                    ""
+            };
+        } else if (panelMode == 2) {
             names = new String[]{"修基地", "取消"};
-            costs = new int[]{Game.COST_REPAIR, 0};
+            subs = new String[]{Game.COST_REPAIR + " 废料", ""};
+        } else if (content == Game.CELL_EMPTY || content == Game.CELL_BASE) {
+            names = new String[]{"无建筑", "取消"};
+            subs = new String[]{"", ""};
+        } else {
+            int refund = game.demolishRefund(selCol, selRow);
+            names = new String[]{content == Game.CELL_SITE ? "取消施工" : "摧毁", "取消"};
+            subs = new String[]{"+" + refund + " 废料", ""};
         }
+
         for (int i = 0; i < n; i++) {
             RectF r = actionBtns[i];
-            boolean cancel = (panelMode == 1 && i == 3) || (panelMode == 2 && i == 1);
-            boolean dis = !cancel && game.scrap < costs[i];
-            if (!cancel && panelMode == 1) {
+            boolean cancel = (panelMode == 1 && i == 3)
+                    || ((panelMode == 2 || panelMode == 3) && i == 1);
+            boolean dis = false;
+            if (panelMode == 1 && !cancel) {
+                int cost = i == 0 ? Game.COST_TURRET : i == 1 ? Game.COST_FARM : Game.COST_WALL;
+                dis = game.scrap < cost;
                 if (i == 0 && game.turrets.size() + siteCount(Game.BUILD_TURRET) >= Game.MAX_TURRETS) dis = true;
                 if (i == 1 && game.farms.size() + siteCount(Game.BUILD_FARM) >= Game.MAX_FARMS) dis = true;
                 if (i == 2 && game.walls.size() + siteCount(Game.BUILD_WALL) >= Game.MAX_WALLS) dis = true;
+            } else if (panelMode == 2 && i == 0) {
+                dis = game.scrap < Game.COST_REPAIR || game.base.hp >= game.base.maxHp;
+            } else if (panelMode == 3 && i == 0) {
+                dis = content == Game.CELL_EMPTY || content == Game.CELL_BASE;
             }
-            if (panelMode == 2 && i == 0 && game.base.hp >= game.base.maxHp) dis = true;
 
             p.setStyle(Paint.Style.FILL);
             p.setColor(SURFACE);
             c.drawRoundRect(r, dp(10), dp(10), p);
-            stroke.setColor(cancel ? LINE : (dis ? LINE : ACCENT));
+            int border = cancel ? LINE : (dis ? LINE : (panelMode == 3 ? DANGER : ACCENT));
+            stroke.setColor(border);
             stroke.setStrokeWidth(dp(1));
             c.drawRoundRect(r, dp(10), dp(10), stroke);
 
             p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             p.setTextSize(dp(12.5f));
-            p.setColor(dis ? withAlpha(TEXT, 0.35f) : (cancel ? TEXT2 : TEXT));
+            int textCol = dis ? withAlpha(TEXT, 0.35f)
+                    : cancel ? TEXT2 : (panelMode == 3 ? DANGER : TEXT);
+            p.setColor(textCol);
             c.drawText(names[i], r.centerX(), r.centerY() - dp(2), p);
-            if (costs[i] > 0) {
+            if (!subs[i].isEmpty()) {
                 p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
                 p.setTextSize(dp(10.5f));
                 p.setColor(dis ? withAlpha(TEXT3, 0.5f) : TEXT3);
-                c.drawText(costs[i] + " 废料", r.centerX(), r.centerY() + dp(13), p);
+                c.drawText(subs[i], r.centerX(), r.centerY() + dp(13), p);
             }
         }
     }
@@ -651,7 +678,7 @@ public class GameView extends View {
         p.setTextSize(dp(11.5f));
         p.setColor(TEXT2);
         String[] lines = {
-                "点击草地格子，再选择要造的建筑",
+                "点击格子选建筑，点已有建筑可拆除",
                 "战士和弓手会自动寻路迎敌",
                 "每天 3 分钟，进度会自动保存"
         };
@@ -820,8 +847,10 @@ public class GameView extends View {
                             : i == 1 ? Game.BUILD_FARM
                             : i == 2 ? Game.BUILD_WALL : -1;
                     if (kind >= 0) game.buildAt(selCol, selRow, kind);
-                } else if (i == 0) {
+                } else if (panelMode == 2 && i == 0) {
                     game.build(Game.BUILD_REPAIR);
+                } else if (panelMode == 3 && i == 0) {
+                    game.demolishAt(selCol, selRow);
                 }
                 panelMode = 0;
                 return true;
@@ -841,9 +870,10 @@ public class GameView extends View {
                     panelMode = 0;
                     game.hint("基地完好");
                 }
-            } else if (game.cellOccupied(col, row)) {
-                panelMode = 0;
-                game.hint("这格已经有东西");
+            } else if (game.cellContent(col, row) != Game.CELL_EMPTY) {
+                selCol = col;
+                selRow = row;
+                panelMode = 3;
             } else if (game.cellBuildable(col, row)) {
                 selCol = col;
                 selRow = row;
