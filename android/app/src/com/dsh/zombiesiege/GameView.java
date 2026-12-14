@@ -1,6 +1,7 @@
 package com.dsh.zombiesiege;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
@@ -12,6 +13,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.util.Base64;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -35,10 +37,21 @@ public class GameView extends View {
 
     // 布局
     private float arenaLeft, arenaTop, arenaW, arenaH, scale;
-    private final RectF[] btns = {new RectF(), new RectF(), new RectF(), new RectF()};
     private final RectF startBtn = new RectF();
     private final RectF updateBtn = new RectF();
+    private final RectF newBtn = new RectF();
+    private final RectF panelRect = new RectF();
+    private final RectF[] actionBtns = {new RectF(), new RectF(), new RectF(), new RectF()};
     private final Updater updater;
+    private final SharedPreferences prefs;
+
+    // 存档 / 格子建造
+    private static final String PREF_SAVE = "save_state";
+    private boolean hasSave;
+    private long lastSaveTime;
+    private int lastMode = Game.MODE_MENU;
+    private int panelMode;            // 0 无 / 1 选建筑 / 2 基地维修
+    private int selCol = -1, selRow = -1;
 
     // 配色
     private static final int BG = 0xFF11161D;
@@ -63,15 +76,17 @@ public class GameView extends View {
             grassPaint.setFilterBitmap(false);   // 像素画用最近邻，保持硬边
             grassPaint.setAntiAlias(false);
         }
-        game.listener = (wave, kills, score) -> {
-            MainActivity a = (MainActivity) getContext();
-            int best = a.prefs().getInt("best", 0);
-            if (score > best) a.prefs().edit().putInt("best", score).apply();
+        prefs = ((MainActivity) getContext()).prefs();
+        game.listener = (day, kills, score) -> {
+            int best = prefs.getInt("best", 0);
+            if (score > best) prefs.edit().putInt("best", score).apply();
         };
-        game.best = ((MainActivity) getContext()).prefs().getInt("best", 0);
+        game.best = prefs.getInt("best", 0);
         setBackgroundColor(BG);
         updater = new Updater((MainActivity) getContext());
         updater.setCallback(() -> postInvalidateOnAnimation());
+        tryLoadSavedGame();
+        lastMode = game.mode;
     }
 
     public void autoCheckUpdate() {
@@ -92,6 +107,7 @@ public class GameView extends View {
 
     public void onHide() {
         running = false;
+        if (game.mode == Game.MODE_PLAY) saveGameNow();
     }
 
     public void hideSystemBars() {
@@ -109,11 +125,18 @@ public class GameView extends View {
         }
     }
 
-    /** 返回键：玩的时候回到菜单，返回 true 表示已处理。 */
+    /** 返回键：玩的时候先存档再回菜单，返回 true 表示已处理。 */
     public boolean handleBack() {
+        if (panelMode != 0) {
+            panelMode = 0;
+            invalidate();
+            return true;
+        }
         if (game.mode == Game.MODE_PLAY) {
+            saveGameNow();
             game.mode = Game.MODE_MENU;
             game.buildMode = -1;
+            panelMode = 0;
             invalidate();
             return true;
         }
@@ -122,30 +145,33 @@ public class GameView extends View {
 
     // ---- 布局 ----
     private void layoutArena(int w, int h) {
-        float topBar = dp(76), botBar = dp(76);
+        float topBar = dp(44);
         float availW = w - dp(16);
-        float availH = h - topBar - botBar;
+        float availH = h - topBar - dp(10);
         scale = Math.min(availW / Game.W, availH / Game.H);
         arenaW = Game.W * scale;
         arenaH = Game.H * scale;
         arenaLeft = (w - arenaW) / 2f;
-        arenaTop = topBar + Math.max(0, (availH - arenaH) / 2f);
+        arenaTop = topBar + Math.max(0f, (availH - arenaH) / 2f);
 
-        int n = btns.length;
-        float gap = dp(6);
-        float bw = (arenaW - dp(16) - (n - 1) * gap) / n;
-        float by = h - botBar + dp(10);
-        float bh = dp(52);
-        for (int i = 0; i < n; i++) {
-            float bx = arenaLeft + dp(8) + i * (bw + gap);
-            btns[i].set(bx, by, bx + bw, by + bh);
-        }
-        float sw = Math.min(dp(196), arenaW - dp(48)), sh = dp(52);
-        float sy = arenaTop + arenaH * 0.60f;
+        float sw = Math.max(dp(150), Math.min(dp(200), arenaW - dp(48)));
+        float sh = dp(44);
+        float sy = arenaTop + arenaH * 0.54f;
         startBtn.set((w - sw) / 2f, sy, (w - sw) / 2f + sw, sy + sh);
-        float uw = Math.min(dp(220), arenaW - dp(48)), uh = dp(40);
-        float uy = startBtn.bottom + dp(10);
-        updateBtn.set((w - uw) / 2f, uy, (w - uw) / 2f + uw, uy + uh);
+        float rowY = startBtn.bottom + dp(8);
+        float rowH = dp(36);
+        if (hasSave) {
+            float tw = Math.min(dp(300), arenaW - dp(48));
+            float bw = (tw - dp(8)) / 2f;
+            float rx = (w - tw) / 2f;
+            updateBtn.set(rx, rowY, rx + bw, rowY + rowH);
+            newBtn.set(rx + bw + dp(8), rowY, rx + tw, rowY + rowH);
+        } else {
+            float uw = Math.min(dp(220), arenaW - dp(48));
+            updateBtn.set((w - uw) / 2f, rowY, (w - uw) / 2f + uw, rowY + rowH + dp(2));
+            newBtn.setEmpty();
+        }
+        updatePanelLayout();
     }
 
     private float dp(float v) { return v * density; }
@@ -170,6 +196,14 @@ public class GameView extends View {
         layoutArena(w, h);
 
         game.update(dt);
+        if (game.mode == Game.MODE_OVER && lastMode != Game.MODE_OVER) {
+            clearSavedGame();
+        }
+        lastMode = game.mode;
+        if (game.mode == Game.MODE_PLAY) {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastSaveTime >= 2000) saveGameNow();
+        }
         drawGame(c, w, h);
 
         if (running) postInvalidateOnAnimation();
@@ -187,6 +221,7 @@ public class GameView extends View {
         c.save();
         c.translate(shakeX, shakeY);
         drawArena(c);
+        drawSelection(c);
         drawSites(c);
         drawStructures(c);
         drawZombies(c);
@@ -196,7 +231,7 @@ public class GameView extends View {
         c.restore();
 
         drawHud(c, w, h);
-        drawDock(c);
+        if (panelMode != 0 && game.mode == Game.MODE_PLAY) drawBuildPanel(c);
         if (game.mode == Game.MODE_MENU) drawMenu(c);
         if (game.mode == Game.MODE_OVER) drawOver(c);
     }
@@ -239,26 +274,6 @@ public class GameView extends View {
         for (int row = 0; row <= Game.GRID_ROWS; row++) {
             float y = arenaTop + row * cellPx;
             c.drawLine(arenaLeft, y, arenaLeft + arenaW, y, stroke);
-        }
-
-        if (game.buildMode >= 0) {
-            // 可建造的格子淡淡高亮
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0x1A4EA1FF);
-            for (int row = 0; row < Game.GRID_ROWS; row++) {
-                for (int col = 0; col < Game.GRID_COLS; col++) {
-                    if (!game.cellBuildable(col, row)) continue;
-                    c.drawRect(arenaLeft + col * cellPx + dp(1), arenaTop + row * cellPx + dp(1),
-                            arenaLeft + (col + 1) * cellPx - dp(1), arenaTop + (row + 1) * cellPx - dp(1), p);
-                }
-            }
-            // 建造范围
-            p.setColor(0x154EA1FF);
-            c.drawCircle(wx(game.base.x), wy(game.base.y), Game.BUILD_RADIUS * scale, p);
-            stroke.setColor(0x664EA1FF);
-            stroke.setStrokeWidth(dp(1));
-            c.drawCircle(wx(game.base.x), wy(game.base.y), Game.BUILD_RADIUS * scale, stroke);
-            c.drawCircle(wx(game.base.x), wy(game.base.y), 42f * scale, stroke);
         }
 
         // 基地
@@ -474,101 +489,147 @@ public class GameView extends View {
     }
 
     private void drawHud(Canvas c, int w, int h) {
+        float x = dp(12);
         p.setStyle(Paint.Style.FILL);
         p.setTextAlign(Paint.Align.LEFT);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(16));
-        p.setColor(TEXT);
         if (game.mode == Game.MODE_PLAY) {
-            c.drawText("战士 " + game.warriorCount() + " · 弓手 " + game.archerCount(),
-                    arenaLeft + dp(2), arenaTop - dp(50), p);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            p.setTextSize(dp(12.5f));
+            p.setColor(TEXT);
+            c.drawText("第 " + game.day + " 天 · " + (game.night ? "夜晚" : "白天")
+                    + " · 僵尸 " + game.zombies.size()
+                    + " · 基地 " + (int) game.base.hp + "/" + (int) game.base.maxHp,
+                    x, dp(16), p);
+
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+            p.setTextSize(dp(11));
+            p.setColor(TEXT2);
+            c.drawText("废料 " + (int) game.scrap
+                    + " · 人口 " + game.population + "/" + Game.POP_CAP
+                    + " · 粮食 " + (int) game.food
+                    + " · 战士 " + game.warriorCount()
+                    + " 弓手 " + game.archerCount()
+                    + " · 击杀 " + game.kills,
+                    x, dp(31), p);
+
+            float barW = Math.min(dp(220), w - dp(24));
+            float barY = dp(35), barH = dp(3);
+            p.setColor(withAlpha(LINE, 0.9f));
+            rect.set(x, barY, x + barW, barY + barH);
+            c.drawRoundRect(rect, dp(1.5f), dp(1.5f), p);
+            p.setColor(game.night ? WARN : OK);
+            rect.set(x, barY, x + barW * clamp01(game.dayProgress()), barY + barH);
+            c.drawRoundRect(rect, dp(1.5f), dp(1.5f), p);
         } else {
-            c.drawText("僵尸围城", arenaLeft + dp(2), arenaTop - dp(50), p);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            p.setTextSize(dp(15));
+            p.setColor(TEXT);
+            c.drawText("僵尸围城", x, dp(20), p);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+            p.setTextSize(dp(11));
+            p.setColor(TEXT3);
+            c.drawText("v" + updater.versionLabel() + " · 最高分 " + game.best, x, dp(36), p);
         }
-
-        p.setTextAlign(Paint.Align.RIGHT);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-        p.setTextSize(dp(13));
-        p.setColor(TEXT2);
-        c.drawText((int) game.scrap + " 废料", arenaLeft + arenaW, arenaTop - dp(50), p);
-
-        // 人口 / 粮食
-        p.setTextAlign(Paint.Align.LEFT);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(12.5f));
-        p.setColor(TEXT);
-        c.drawText("人口 " + game.population + "/" + Game.POP_CAP, arenaLeft + dp(2), arenaTop - dp(29), p);
-
-        p.setTextAlign(Paint.Align.RIGHT);
-        float food = game.food;
-        p.setColor(food <= 1f ? DANGER : (food < game.population ? WARN : TEXT));
-        c.drawText("粮食 " + (int) food, arenaLeft + arenaW, arenaTop - dp(29), p);
-
-        // 一天进度（入夜后进度条变色）
-        float dayY = arenaTop - dp(17), dayW = arenaW, dayH = dp(3);
-        p.setColor(withAlpha(LINE, 0.8f));
-        rect.set(arenaLeft, dayY, arenaLeft + dayW, dayY + dayH);
-        c.drawRoundRect(rect, dp(2), dp(2), p);
-        p.setColor(game.night ? WARN : OK);
-        rect.set(arenaLeft, dayY, arenaLeft + dayW * clamp01(game.dayProgress()), dayY + dayH);
-        c.drawRoundRect(rect, dp(2), dp(2), p);
-
-        // 基地血条
-        float barY = arenaTop - dp(25), barW = arenaW, barH = dp(4);
-        p.setColor(LINE);
-        rect.set(arenaLeft, barY, arenaLeft + barW, barY + barH);
-        c.drawRoundRect(rect, dp(2), dp(2), p);
-        float ratio = game.base.hp / game.base.maxHp;
-        p.setColor(ratio > 0.5f ? OK : DANGER);
-        rect.set(arenaLeft, barY, arenaLeft + barW * clamp01(ratio), barY + barH);
-        c.drawRoundRect(rect, dp(2), dp(2), p);
-
-        // 波次标签
-        p.setTextAlign(Paint.Align.LEFT);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-        p.setTextSize(dp(11));
-        p.setColor(TEXT3);
-        String label;
-        if (game.mode == Game.MODE_PLAY) {
-            label = "第 " + game.day + " 天 · " + (game.night ? "夜晚" : "白天")
-                    + " · 僵尸 " + game.zombies.size();
-        } else {
-            label = "v" + updater.versionLabel() + " · 最高分 " + game.best;
-        }
-        c.drawText(label, arenaLeft, arenaTop + arenaH + dp(16), p);
-        p.setTextAlign(Paint.Align.RIGHT);
-        c.drawText("击杀 " + game.kills, arenaLeft + arenaW, arenaTop + arenaH + dp(16), p);
     }
 
-    private void drawDock(Canvas c) {
-        String[] names = {"炮塔", "农田", "路障", "修基地"};
-        int[] costs = {Game.COST_TURRET, Game.COST_FARM, Game.COST_WALL, Game.COST_REPAIR};
-        for (int i = 0; i < btns.length; i++) {
-            RectF r = btns[i];
-            boolean on = game.buildMode == i;
-            boolean capped = (i == Game.BUILD_TURRET && game.turrets.size() >= Game.MAX_TURRETS)
-                    || (i == Game.BUILD_FARM && game.farms.size() >= Game.MAX_FARMS)
-                    || (i == Game.BUILD_WALL && game.walls.size() >= Game.MAX_WALLS);
-            boolean dis = game.mode != Game.MODE_PLAY
-                    || game.scrap < costs[i]
-                    || capped
-                    || (i == Game.BUILD_REPAIR && game.base.hp >= game.base.maxHp);
+    private void drawSelection(Canvas c) {
+        if (panelMode == 0 || selCol < 0 || selRow < 0 || game.mode != Game.MODE_PLAY) return;
+        float cellPx = Game.CELL * scale;
+        float x1 = arenaLeft + selCol * cellPx, y1 = arenaTop + selRow * cellPx;
+        float x2 = x1 + cellPx, y2 = y1 + cellPx;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0x334EA1FF);
+        c.drawRect(x1, y1, x2, y2, p);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setColor(ACCENT);
+        stroke.setStrokeWidth(dp(2));
+        rect.set(x1 + dp(1), y1 + dp(1), x2 - dp(1), y2 - dp(1));
+        c.drawRoundRect(rect, dp(4), dp(4), stroke);
+    }
+
+    private void updatePanelLayout() {
+        panelRect.setEmpty();
+        for (int i = 0; i < actionBtns.length; i++) actionBtns[i].setEmpty();
+        if (panelMode == 0) return;
+        int n = panelMode == 1 ? 4 : 2;
+        float pw = Math.min(dp(380), Math.max(dp(220), arenaW - dp(16)));
+        float ph = dp(70);
+        float px = arenaLeft + (arenaW - pw) / 2f;
+        float py = arenaTop + arenaH - ph - dp(8);
+        panelRect.set(px, py, px + pw, py + ph);
+        float pad = dp(10), gap = dp(6);
+        float bw = (pw - pad * 2 - (n - 1) * gap) / n;
+        float by = py + dp(22);
+        float bh = dp(42);
+        for (int i = 0; i < n; i++) {
+            float bx = px + pad + i * (bw + gap);
+            actionBtns[i].set(bx, by, bx + bw, by + bh);
+        }
+    }
+
+    private int siteCount(int kind) {
+        int n = 0;
+        for (int i = 0; i < game.sites.size(); i++) {
+            if (game.sites.get(i).kind == kind) n++;
+        }
+        return n;
+    }
+
+    private void drawBuildPanel(Canvas c) {
+        updatePanelLayout();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(SURFACE);
+        c.drawRoundRect(panelRect, dp(12), dp(12), p);
+        stroke.setColor(LINE);
+        stroke.setStrokeWidth(dp(1));
+        c.drawRoundRect(panelRect, dp(12), dp(12), stroke);
+
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(dp(11.5f));
+        p.setColor(TEXT2);
+        String label = panelMode == 1 ? "选择建筑" : "修复基地";
+        c.drawText(label, panelRect.left + dp(12), panelRect.top + dp(15), p);
+
+        int n = panelMode == 1 ? 4 : 2;
+        String[] names;
+        int[] costs;
+        if (panelMode == 1) {
+            names = new String[]{"炮塔", "农田", "路障", "取消"};
+            costs = new int[]{Game.COST_TURRET, Game.COST_FARM, Game.COST_WALL, 0};
+        } else {
+            names = new String[]{"修基地", "取消"};
+            costs = new int[]{Game.COST_REPAIR, 0};
+        }
+        for (int i = 0; i < n; i++) {
+            RectF r = actionBtns[i];
+            boolean cancel = (panelMode == 1 && i == 3) || (panelMode == 2 && i == 1);
+            boolean dis = !cancel && game.scrap < costs[i];
+            if (!cancel && panelMode == 1) {
+                if (i == 0 && game.turrets.size() + siteCount(Game.BUILD_TURRET) >= Game.MAX_TURRETS) dis = true;
+                if (i == 1 && game.farms.size() + siteCount(Game.BUILD_FARM) >= Game.MAX_FARMS) dis = true;
+                if (i == 2 && game.walls.size() + siteCount(Game.BUILD_WALL) >= Game.MAX_WALLS) dis = true;
+            }
+            if (panelMode == 2 && i == 0 && game.base.hp >= game.base.maxHp) dis = true;
+
             p.setStyle(Paint.Style.FILL);
-            p.setColor(on ? ACCENT : SURFACE);
+            p.setColor(SURFACE);
             c.drawRoundRect(r, dp(10), dp(10), p);
-            stroke.setColor(on ? ACCENT : LINE);
+            stroke.setColor(cancel ? LINE : (dis ? LINE : ACCENT));
             stroke.setStrokeWidth(dp(1));
             c.drawRoundRect(r, dp(10), dp(10), stroke);
 
             p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             p.setTextSize(dp(12.5f));
-            p.setColor(on ? 0xFF0E1520 : (dis ? withAlpha(TEXT, 0.35f) : TEXT));
+            p.setColor(dis ? withAlpha(TEXT, 0.35f) : (cancel ? TEXT2 : TEXT));
             c.drawText(names[i], r.centerX(), r.centerY() - dp(2), p);
-            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-            p.setTextSize(dp(10.5f));
-            p.setColor(on ? 0xCC0E1520 : (dis ? withAlpha(TEXT3, 0.5f) : TEXT3));
-            c.drawText(String.valueOf(costs[i]), r.centerX(), r.centerY() + dp(13), p);
+            if (costs[i] > 0) {
+                p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+                p.setTextSize(dp(10.5f));
+                p.setColor(dis ? withAlpha(TEXT3, 0.5f) : TEXT3);
+                c.drawText(costs[i] + " 废料", r.centerX(), r.centerY() + dp(13), p);
+            }
         }
     }
 
@@ -579,44 +640,57 @@ public class GameView extends View {
         c.drawRoundRect(rect, dp(14), dp(14), p);
 
         float cx = arenaLeft + arenaW / 2f;
-        float cy = arenaTop + arenaH * 0.26f + dp(8);
+        float cy = arenaTop + arenaH * 0.16f + dp(8);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(24));
+        p.setTextSize(dp(22));
         p.setColor(TEXT);
         c.drawText("僵尸围城", cx, cy, p);
 
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-        p.setTextSize(dp(12.5f));
+        p.setTextSize(dp(11.5f));
         p.setColor(TEXT2);
         String[] lines = {
+                "点击草地格子，再选择要造的建筑",
                 "战士和弓手会自动寻路迎敌",
-                "选建筑点草地格子，工人会来施工",
-                "一天 3 分钟，入夜后僵尸变多",
-                "农田产粮，人口吃粮并产废料"
+                "每天 3 分钟，进度会自动保存"
         };
         for (int i = 0; i < lines.length; i++) {
-            c.drawText(lines[i], cx, cy + dp(28 + i * 19), p);
+            c.drawText(lines[i], cx, cy + dp(24 + i * 17), p);
         }
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(ACCENT);
-        c.drawRoundRect(startBtn, dp(26), dp(26), p);
+        c.drawRoundRect(startBtn, dp(24), dp(24), p);
         p.setColor(0xFF0E1520);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(15));
-        c.drawText("开始防守", startBtn.centerX(), startBtn.centerY() + dp(5), p);
+        p.setTextSize(dp(14.5f));
+        c.drawText(hasSave ? "继续游戏" : "开始防守",
+                startBtn.centerX(), startBtn.centerY() + dp(5), p);
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(SURFACE);
-        c.drawRoundRect(updateBtn, dp(12), dp(12), p);
+        c.drawRoundRect(updateBtn, dp(10), dp(10), p);
         stroke.setColor(updater.hasUpdate() ? ACCENT : LINE);
         stroke.setStrokeWidth(dp(1));
-        c.drawRoundRect(updateBtn, dp(12), dp(12), stroke);
+        c.drawRoundRect(updateBtn, dp(10), dp(10), stroke);
         p.setColor(updater.hasUpdate() ? ACCENT : TEXT2);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-        p.setTextSize(dp(12.5f));
-        c.drawText(updater.statusLabel(), updateBtn.centerX(), updateBtn.centerY() + dp(4.5f), p);
+        p.setTextSize(dp(11.5f));
+        c.drawText(updater.statusLabel(), updateBtn.centerX(), updateBtn.centerY() + dp(4), p);
+
+        if (hasSave) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(SURFACE);
+            c.drawRoundRect(newBtn, dp(10), dp(10), p);
+            stroke.setColor(LINE);
+            stroke.setStrokeWidth(dp(1));
+            c.drawRoundRect(newBtn, dp(10), dp(10), stroke);
+            p.setColor(TEXT2);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
+            p.setTextSize(dp(11.5f));
+            c.drawText("新游戏", newBtn.centerX(), newBtn.centerY() + dp(4), p);
+        }
     }
 
     private void drawOver(Canvas c) {
@@ -626,28 +700,28 @@ public class GameView extends View {
         c.drawRoundRect(rect, dp(14), dp(14), p);
 
         float cx = arenaLeft + arenaW / 2f;
-        float cy = arenaTop + arenaH * 0.24f + dp(8);
+        float cy = arenaTop + arenaH * 0.18f + dp(6);
         p.setTextAlign(Paint.Align.CENTER);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(22));
+        p.setTextSize(dp(21));
         p.setColor(DANGER);
         c.drawText(game.overTitle, cx, cy, p);
 
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-        p.setTextSize(dp(13));
+        p.setTextSize(dp(12.5f));
         p.setColor(TEXT2);
-        c.drawText("坚持到第 " + game.day + " 天", cx, cy + dp(28), p);
-        c.drawText("击杀 " + game.kills + " · 人口 " + game.population, cx, cy + dp(50), p);
+        c.drawText("坚持到第 " + game.day + " 天", cx, cy + dp(26), p);
+        c.drawText("击杀 " + game.kills + " · 人口 " + game.population, cx, cy + dp(47), p);
         p.setColor(TEXT3);
-        p.setTextSize(dp(12));
-        c.drawText("得分 " + (int) game.score + " · 最高分 " + game.best, cx, cy + dp(72), p);
+        p.setTextSize(dp(11.5f));
+        c.drawText("得分 " + (int) game.score + " · 最高分 " + game.best, cx, cy + dp(67), p);
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(ACCENT);
-        c.drawRoundRect(startBtn, dp(26), dp(26), p);
+        c.drawRoundRect(startBtn, dp(24), dp(24), p);
         p.setColor(0xFF0E1520);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(15));
+        p.setTextSize(dp(14.5f));
         c.drawText("再来一局", startBtn.centerX(), startBtn.centerY() + dp(5), p);
     }
 
@@ -663,6 +737,57 @@ public class GameView extends View {
         return Color.rgb(r, g, b);
     }
 
+    // ---- 存档 ----
+    private void tryLoadSavedGame() {
+        String encoded = prefs.getString(PREF_SAVE, null);
+        if (encoded == null || encoded.isEmpty()) return;
+        try {
+            byte[] data = Base64.decode(encoded, Base64.DEFAULT);
+            if (game.loadState(data)) {
+                game.mode = Game.MODE_MENU;
+                hasSave = true;
+            } else {
+                prefs.edit().remove(PREF_SAVE).apply();
+            }
+        } catch (Exception e) {
+            prefs.edit().remove(PREF_SAVE).apply();
+        }
+    }
+
+    private void saveGameNow() {
+        if (game.mode != Game.MODE_PLAY) return;
+        byte[] state = game.saveState();
+        if (state == null) return;
+        prefs.edit().putString(PREF_SAVE, Base64.encodeToString(state, Base64.NO_WRAP)).apply();
+        hasSave = true;
+        lastSaveTime = System.currentTimeMillis();
+    }
+
+    private void clearSavedGame() {
+        prefs.edit().remove(PREF_SAVE).apply();
+        hasSave = false;
+    }
+
+    private void startNewGame() {
+        clearSavedGame();
+        game.start();
+        panelMode = 0;
+        selCol = -1;
+        selRow = -1;
+        lastMode = Game.MODE_PLAY;
+        lastSaveTime = 0;
+        saveGameNow();
+        invalidate();
+    }
+
+    private void continueGame() {
+        game.mode = Game.MODE_PLAY;
+        panelMode = 0;
+        lastMode = Game.MODE_PLAY;
+        lastFrame = System.nanoTime();
+        invalidate();
+    }
+
     // ---- 触控 ----
     @Override
     public boolean onTouchEvent(MotionEvent e) {
@@ -673,18 +798,62 @@ public class GameView extends View {
                 updater.tap();
                 return true;
             }
-            if (startBtn.contains(x, y)) game.start();
-            return true;
-        }
-        for (int i = 0; i < btns.length; i++) {
-            if (btns[i].contains(x, y)) {
-                game.build(i);
+            if (game.mode == Game.MODE_MENU && hasSave && newBtn.contains(x, y)) {
+                startNewGame();
                 return true;
             }
+            if (startBtn.contains(x, y)) {
+                if (game.mode == Game.MODE_MENU && hasSave) continueGame();
+                else startNewGame();
+                return true;
+            }
+            return true;
         }
-        if (game.buildMode >= 0) {
-            float[] w = new float[2];
-            if (toWorld(x, y, w)) game.place(w[0], w[1]);
+
+        updatePanelLayout();
+        if (panelMode != 0) {
+            int n = panelMode == 1 ? 4 : 2;
+            for (int i = 0; i < n; i++) {
+                if (!actionBtns[i].contains(x, y)) continue;
+                if (panelMode == 1) {
+                    int kind = i == 0 ? Game.BUILD_TURRET
+                            : i == 1 ? Game.BUILD_FARM
+                            : i == 2 ? Game.BUILD_WALL : -1;
+                    if (kind >= 0) game.buildAt(selCol, selRow, kind);
+                } else if (i == 0) {
+                    game.build(Game.BUILD_REPAIR);
+                }
+                panelMode = 0;
+                return true;
+            }
+            if (panelRect.contains(x, y)) return true;
+        }
+
+        float[] w = new float[2];
+        if (toWorld(x, y, w)) {
+            int col = Game.cellCol(w[0]), row = Game.cellRow(w[1]);
+            if (col == Game.cellCol(game.base.x) && row == Game.cellRow(game.base.y)) {
+                if (game.base.hp < game.base.maxHp) {
+                    selCol = col;
+                    selRow = row;
+                    panelMode = 2;
+                } else {
+                    panelMode = 0;
+                    game.hint("基地完好");
+                }
+            } else if (game.cellOccupied(col, row)) {
+                panelMode = 0;
+                game.hint("这格已经有东西");
+            } else if (game.cellBuildable(col, row)) {
+                selCol = col;
+                selRow = row;
+                panelMode = 1;
+            } else {
+                panelMode = 0;
+                game.hint("超出建造范围");
+            }
+        } else {
+            panelMode = 0;
         }
         return true;
     }

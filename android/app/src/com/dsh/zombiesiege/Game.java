@@ -1,19 +1,24 @@
 package com.dsh.zombiesiege;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.Random;
 
 /**
  * 纯逻辑层：不引用任何 Android API，方便在 JVM 上直接跑模拟测试。
- * 世界坐标固定为 360 x 360 的方阵，渲染时等比缩放。
+ * 横版世界 17 x 11 个格子（850 x 550），渲染时等比缩放到屏幕。
  */
 public class Game {
 
-    // 地图：11 x 17 个正方形格子，每格 50 单位；基地在正中间的格子里
+    // 地图：横版 17 x 11 个正方形格子，每格 50 单位；基地在正中间的格子里
     public static final float CELL = 50f;
-    public static final int GRID_COLS = 11;
-    public static final int GRID_ROWS = 17;
+    public static final int GRID_COLS = 17;
+    public static final int GRID_ROWS = 11;
     public static final float W = CELL * GRID_COLS;
     public static final float H = CELL * GRID_ROWS;
 
@@ -248,6 +253,9 @@ public class Game {
         t.text = s; t.x = base.x; t.y = base.y - 44f; t.t = 1.5f; t.max = 1.5f;
         texts.add(t);
     }
+
+    /** 给界面调用：在基地上方飘一条提示。 */
+    public void hint(String s) { say(s); }
 
     private void burst(float x, float y, int color, int n) {
         for (int i = 0; i < n; i++) {
@@ -1088,34 +1096,42 @@ public class Game {
         return dist(cx, cy, base.x, base.y) <= BUILD_RADIUS;
     }
 
-    /** 点击战场：吸附到所在格子并放置当前选中的建筑。 */
-    public boolean place(float x, float y) {
-        if (mode != MODE_PLAY || buildMode < 0) return false;
-        int col = cellCol(x), row = cellRow(y);
+    /** 在指定格子上直接建造（先选格子再选建筑用）。 */
+    public boolean buildAt(int col, int row, int kind) {
+        if (mode != MODE_PLAY) return false;
+        if (kind != BUILD_TURRET && kind != BUILD_FARM && kind != BUILD_WALL) return false;
         if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) { say("点到地图外"); return false; }
-        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
-        int cost = buildMode == BUILD_TURRET ? COST_TURRET
-                : buildMode == BUILD_FARM ? COST_FARM : COST_WALL;
+        int cost = kind == BUILD_TURRET ? COST_TURRET
+                : kind == BUILD_FARM ? COST_FARM : COST_WALL;
         if (!canAfford(cost)) { say("废料不够"); return false; }
         if (cellOccupied(col, row)) { say("这格已经有东西"); return false; }
+        float cx = (col + 0.5f) * CELL, cy = (row + 0.5f) * CELL;
         float d = dist(cx, cy, base.x, base.y);
         if (d < 42f) { say("离基地太近"); return false; }
         if (d > BUILD_RADIUS) { say("超出建造范围"); return false; }
-        if (buildMode == BUILD_TURRET && turrets.size() + countSites(BUILD_TURRET) >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
-        if (buildMode == BUILD_FARM && farms.size() + countSites(BUILD_FARM) >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
-        if (buildMode == BUILD_WALL && walls.size() + countSites(BUILD_WALL) >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
+        if (kind == BUILD_TURRET && turrets.size() + countSites(BUILD_TURRET) >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
+        if (kind == BUILD_FARM && farms.size() + countSites(BUILD_FARM) >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
+        if (kind == BUILD_WALL && walls.size() + countSites(BUILD_WALL) >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
 
         Site s = new Site();
-        s.kind = buildMode;
+        s.kind = kind;
         s.col = col; s.row = row;
         s.x = cx; s.y = cy;
-        s.work = buildMode == BUILD_TURRET ? WORK_TURRET
-                : buildMode == BUILD_FARM ? WORK_FARM : WORK_WALL;
+        s.work = kind == BUILD_TURRET ? WORK_TURRET
+                : kind == BUILD_FARM ? WORK_FARM : WORK_WALL;
         sites.add(s);
         scrap -= cost;
-        buildMode = -1;
         say("工人前往施工");
         return true;
+    }
+
+    /** 兼容旧接口：吸附到格子并放置当前选中的建筑。 */
+    public boolean place(float x, float y) {
+        if (mode != MODE_PLAY || buildMode < 0) return false;
+        int kind = buildMode;
+        boolean ok = buildAt(cellCol(x), cellRow(y), kind);
+        if (ok) buildMode = -1;
+        return ok;
     }
 
     private int countSites(int kind) {
@@ -1125,6 +1141,196 @@ public class Game {
     }
 
     public float dayProgress() { return dayT / DAY_LENGTH; }
+
+    // ---- 存档 ----
+    private static final int SAVE_MAGIC = 0x5A534147;   // "ZSAG"
+    private static final int SAVE_VERSION = 1;
+
+    public byte[] saveState() {
+        try {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            DataOutputStream out = new DataOutputStream(bos);
+            out.writeInt(SAVE_MAGIC);
+            out.writeInt(SAVE_VERSION);
+            out.writeFloat(scrap);
+            out.writeInt(kills);
+            out.writeInt(day);
+            out.writeFloat(score);
+            out.writeInt(population);
+            out.writeFloat(food);
+            out.writeFloat(starveT);
+            out.writeInt(builderCount);
+            out.writeInt(spawnCounter);
+            out.writeFloat(dayT);
+            out.writeInt(night ? 1 : 0);
+            out.writeFloat(spawnAcc);
+            out.writeFloat(spawnRate);
+            out.writeFloat(base.hp);
+
+            out.writeInt(walls.size());
+            for (int i = 0; i < walls.size(); i++) {
+                Wall w = walls.get(i);
+                out.writeFloat(w.x); out.writeFloat(w.y); out.writeFloat(w.hp);
+            }
+            out.writeInt(turrets.size());
+            for (int i = 0; i < turrets.size(); i++) {
+                Turret t = turrets.get(i);
+                out.writeFloat(t.x); out.writeFloat(t.y); out.writeFloat(t.hp);
+                out.writeFloat(t.cd); out.writeFloat(t.aim);
+            }
+            out.writeInt(farms.size());
+            for (int i = 0; i < farms.size(); i++) {
+                Farm f = farms.get(i);
+                out.writeFloat(f.x); out.writeFloat(f.y); out.writeFloat(f.hp);
+            }
+            out.writeInt(sites.size());
+            for (int i = 0; i < sites.size(); i++) {
+                Site s = sites.get(i);
+                out.writeInt(s.kind); out.writeInt(s.col); out.writeInt(s.row);
+                out.writeFloat(s.progress); out.writeFloat(s.work);
+            }
+            out.writeInt(builders.size());
+            for (int i = 0; i < builders.size(); i++) {
+                Builder b = builders.get(i);
+                out.writeFloat(b.x); out.writeFloat(b.y); out.writeFloat(b.phase);
+            }
+            out.writeInt(units.size());
+            for (int i = 0; i < units.size(); i++) {
+                Unit u = units.get(i);
+                out.writeInt(u.kind);
+                out.writeFloat(u.x); out.writeFloat(u.y); out.writeFloat(u.hp);
+                out.writeFloat(u.cd); out.writeFloat(u.aim);
+                out.writeInt(u.postCol); out.writeInt(u.postRow);
+            }
+            out.writeInt(zombies.size());
+            for (int i = 0; i < zombies.size(); i++) {
+                Zombie z = zombies.get(i);
+                out.writeInt(z.type);
+                out.writeFloat(z.x); out.writeFloat(z.y);
+                out.writeFloat(z.hp); out.writeFloat(z.maxHp);
+                out.writeFloat(z.speed); out.writeFloat(z.dmg); out.writeFloat(z.rate);
+                out.writeFloat(z.cd); out.writeInt(z.scrap); out.writeFloat(z.wob);
+            }
+            out.writeInt(queue.size());
+            for (int i = 0; i < queue.size(); i++) {
+                float[] q = queue.get(i);
+                out.writeFloat(q[0]); out.writeFloat(q[1]);
+                out.writeFloat(q[2]); out.writeFloat(q[3]);
+            }
+            out.flush();
+            return bos.toByteArray();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    public boolean loadState(byte[] data) {
+        if (data == null || data.length < 8) return false;
+        try {
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(data));
+            int magic = in.readInt();
+            int ver = in.readInt();
+            if (magic != SAVE_MAGIC || ver != SAVE_VERSION) return false;
+            reset();
+            // reset 会生成初始守军和工人，这里清空后按存档恢复
+            zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
+            sites.clear(); builders.clear(); units.clear();
+            queue.clear(); particles.clear(); texts.clear(); tracers.clear();
+
+            scrap = in.readFloat();
+            kills = in.readInt();
+            day = in.readInt();
+            score = in.readFloat();
+            population = in.readInt();
+            food = in.readFloat();
+            starveT = in.readFloat();
+            builderCount = in.readInt();
+            spawnCounter = in.readInt();
+            dayT = in.readFloat();
+            night = in.readInt() != 0;
+            spawnAcc = in.readFloat();
+            spawnRate = in.readFloat();
+
+            base = new Base();
+            base.hp = in.readFloat();
+
+            int n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Wall w = new Wall();
+                w.x = in.readFloat(); w.y = in.readFloat(); w.hp = in.readFloat();
+                walls.add(w);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Turret t = new Turret();
+                t.x = in.readFloat(); t.y = in.readFloat(); t.hp = in.readFloat();
+                t.cd = in.readFloat(); t.aim = in.readFloat();
+                turrets.add(t);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Farm f = new Farm();
+                f.x = in.readFloat(); f.y = in.readFloat(); f.hp = in.readFloat();
+                farms.add(f);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Site s = new Site();
+                s.kind = in.readInt(); s.col = in.readInt(); s.row = in.readInt();
+                s.progress = in.readFloat(); s.work = in.readFloat();
+                s.x = (s.col + 0.5f) * CELL;
+                s.y = (s.row + 0.5f) * CELL;
+                sites.add(s);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Builder b = new Builder();
+                b.x = in.readFloat(); b.y = in.readFloat(); b.phase = in.readFloat();
+                builders.add(b);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Unit u = new Unit();
+                u.kind = in.readInt();
+                if (u.kind == UNIT_WARRIOR) {
+                    u.r = WARRIOR_R; u.speed = WARRIOR_SPEED; u.maxHp = WARRIOR_HP;
+                    u.dmg = WARRIOR_DMG; u.rate = WARRIOR_RATE; u.range = WARRIOR_RANGE;
+                } else {
+                    u.r = ARCHER_R; u.speed = ARCHER_SPEED; u.maxHp = ARCHER_HP;
+                    u.dmg = ARCHER_DMG; u.rate = ARCHER_RATE; u.range = ARCHER_RANGE;
+                }
+                u.x = in.readFloat(); u.y = in.readFloat(); u.hp = in.readFloat();
+                u.cd = in.readFloat(); u.aim = in.readFloat();
+                u.postCol = in.readInt(); u.postRow = in.readInt();
+                u.repathT = rnd(0f, REPATH_INTERVAL);
+                units.add(u);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                Zombie z = new Zombie();
+                z.type = in.readInt();
+                z.x = in.readFloat(); z.y = in.readFloat();
+                z.hp = in.readFloat(); z.maxHp = in.readFloat();
+                z.speed = in.readFloat(); z.dmg = in.readFloat(); z.rate = in.readFloat();
+                z.cd = in.readFloat(); z.scrap = in.readInt(); z.wob = in.readFloat();
+                z.r = z.type == 0 ? 11f : (z.type == 1 ? 9f : 16f);
+                zombies.add(z);
+            }
+            n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                queue.add(new float[]{
+                        in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()
+                });
+            }
+            buildMode = -1;
+            mode = MODE_PLAY;
+            shake = 0f;
+            return true;
+        } catch (Exception e) {
+            reset();
+            return false;
+        }
+    }
 
     // 配色（渲染层与粒子共用）
     public static final int COL_DANGER = 0xFFE0574C;
