@@ -1,10 +1,15 @@
 package com.dsh.zombiesiege;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.view.MotionEvent;
@@ -18,6 +23,10 @@ public class GameView extends View {
     private final Game game = new Game();
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint grassPaint = new Paint();
+    private final Matrix grassMatrix = new Matrix();
+    private Bitmap grassTile;
+    private BitmapShader grassShader;
     private final RectF rect = new RectF();
 
     private long lastFrame;
@@ -40,10 +49,6 @@ public class GameView extends View {
     private static final int BG = 0xFF11161D;
     private static final int SURFACE = 0xFF1B2430;
     private static final int LINE = 0xFF25313F;
-    private static final int GRASS_A = 0xFF2E4A32;
-    private static final int GRASS_B = 0xFF35553A;
-    private static final int GRASS_NIGHT_A = 0xFF22331F;
-    private static final int GRASS_NIGHT_B = 0xFF263A24;
     private static final int SITE = 0xFF6B5B3A;
     private static final int TEXT = 0xFFEDF2F7;
     private static final int TEXT2 = 0xFFA9B7C6;
@@ -56,6 +61,13 @@ public class GameView extends View {
     public GameView(Context c) {
         super(c);
         density = getResources().getDisplayMetrics().density;
+        grassTile = BitmapFactory.decodeResource(getResources(), R.drawable.grass_tile);
+        if (grassTile != null) {
+            grassShader = new BitmapShader(grassTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            grassPaint.setShader(grassShader);
+            grassPaint.setFilterBitmap(false);   // 像素画用最近邻，保持硬边
+            grassPaint.setAntiAlias(false);
+        }
         game.listener = (wave, kills, score) -> {
             MainActivity a = (MainActivity) getContext();
             int best = a.prefs().getInt("best", 0);
@@ -219,17 +231,22 @@ public class GameView extends View {
         c.clipRect(rect);
 
         float cellPx = Game.CELL * scale;
-        // 草地：交错深浅的绿色格子，入夜后整体压暗
-        boolean night = game.night;
-        int ga = night ? GRASS_NIGHT_A : GRASS_A;
-        int gb = night ? GRASS_NIGHT_B : GRASS_B;
-        p.setStyle(Paint.Style.FILL);
-        for (int row = 0; row < Game.GRID_ROWS; row++) {
-            for (int col = 0; col < Game.GRID_COLS; col++) {
-                p.setColor((((row + col) & 1) == 0) ? ga : gb);
-                c.drawRect(arenaLeft + col * cellPx, arenaTop + row * cellPx,
-                        arenaLeft + (col + 1) * cellPx, arenaTop + (row + 1) * cellPx, p);
-            }
+        // 草地：用贴图平铺，每张贴图铺满 2x2 个格子；入夜后整体压暗
+        if (grassTile != null) {
+            float tilePx = cellPx * 2f;
+            grassMatrix.setScale(tilePx / grassTile.getWidth(), tilePx / grassTile.getHeight());
+            grassMatrix.postTranslate(arenaLeft, arenaTop);
+            grassShader.setLocalMatrix(grassMatrix);
+            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, grassPaint);
+        } else {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF2E4A32);
+            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, p);
+        }
+        if (game.night) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x990B160B);
+            c.drawRect(arenaLeft, arenaTop, arenaLeft + arenaW, arenaTop + arenaH, p);
         }
 
         stroke.setStyle(Paint.Style.STROKE);
