@@ -30,15 +30,32 @@ public class Game {
     private static final float BASE_HP = 200f;
 
     public static final int COST_TURRET = 14;
+    public static final int COST_FARM = 12;
     public static final int COST_WALL = 7;
     public static final int COST_REPAIR = 20;
 
-    private static final int MAX_WALLS = 6;
-    private static final int MAX_TURRETS = 8;
+    public static final int MAX_WALLS = 6;
+    public static final int MAX_TURRETS = 8;
+    public static final int MAX_FARMS = 4;
+
+    public static final int BUILD_TURRET = 0;
+    public static final int BUILD_FARM = 1;
+    public static final int BUILD_WALL = 2;
+    public static final int BUILD_REPAIR = 3;
 
     private static final float PREP_TIME = 7f;
     private static final float PREP_HEAL = 7f;     // 休整期每秒自愈
     private static final float SCRAP_RATE = 1.4f;  // 每秒基础废料
+
+    // ---- 人口 / 粮食 ----
+    public static final int START_POP = 6;
+    public static final int POP_CAP = 20;
+    public static final float START_FOOD = 25f;
+    public static final float FOOD_PER_POP = 0.10f;   // 每人每秒吃粮
+    public static final float SCRAP_PER_POP = 0.10f;  // 每人每秒产废料
+    public static final float FARM_FOOD = 0.8f;       // 每块农田每秒产粮
+    public static final float STARVE_INTERVAL = 5f;   // 断粮后每 5 秒走一人
+    private static final float CLEAR_FOOD = 5f;       // 清场奖励粮食
 
     public static class Zombie {
         public int type;            // 0 walker / 1 runner / 2 brute
@@ -55,6 +72,11 @@ public class Game {
     public static class Turret {
         public float x, y, r = 11f, hp, maxHp = 48f, flash;
         public float range = 120f, dmg = 7.5f, rate = 0.5f, cd, aim = -1.5708f;
+        public boolean dead;
+    }
+
+    public static class Farm {
+        public float x, y, r = 12f, hp, maxHp = 38f, flash;
         public boolean dead;
     }
 
@@ -86,6 +108,7 @@ public class Game {
     public final ArrayList<Zombie> zombies = new ArrayList<>();
     public final ArrayList<Wall> walls = new ArrayList<>();
     public final ArrayList<Turret> turrets = new ArrayList<>();
+    public final ArrayList<Farm> farms = new ArrayList<>();
     public final ArrayList<Particle> particles = new ArrayList<>();
     public final ArrayList<FloatText> texts = new ArrayList<>();
     public final ArrayList<Tracer> tracers = new ArrayList<>();
@@ -97,11 +120,15 @@ public class Game {
     public int mode = MODE_MENU;
     public float scrap = 18f;
     public int kills, wave, best;
+    public int population = START_POP;
+    public float food = START_FOOD;
+    public float starveT;
+    public String overTitle = "基地陷落";
     public float score;
     public boolean prep = true;
     public float phaseT = PREP_TIME;
     public float spawnT;
-    public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 路障
+    public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 农田 / 2 路障
     public float shake;
 
     public interface Listener {
@@ -119,9 +146,11 @@ public class Game {
         hero = new Hero();
         hero.x = base.x + 34f;
         hero.y = base.y + 30f;
-        zombies.clear(); walls.clear(); turrets.clear();
+        zombies.clear(); walls.clear(); turrets.clear(); farms.clear();
         particles.clear(); texts.clear(); tracers.clear(); queue.clear();
         scrap = 18f; kills = 0; score = 0; wave = 0;
+        population = START_POP; food = START_FOOD; starveT = 0f;
+        overTitle = "基地陷落";
         prep = true; phaseT = PREP_TIME; spawnT = 0f;
         buildMode = -1; mode = MODE_MENU; shake = 0f;
     }
@@ -226,7 +255,18 @@ public class Game {
         burst(base.x + rnd(-12f, 12f), base.y + rnd(-12f, 12f), COL_DANGER, 3);
         if (base.hp <= 0) {
             base.hp = 0;
-            gameOver();
+            gameOver("基地陷落");
+        }
+    }
+
+    private void losePopulation() {
+        if (population <= 0) return;
+        population--;
+        burst(base.x, base.y, COL_WARN, 8);
+        say("断粮 -1 人");
+        if (population <= 0) {
+            population = 0;
+            gameOver("无人幸存");
         }
     }
 
@@ -239,10 +279,11 @@ public class Game {
         burst(target.x, target.y, COL_WARN, 2);
     }
 
-    private void gameOver() {
+    private void gameOver(String title) {
         if (mode != MODE_PLAY) return;
         mode = MODE_OVER;
         buildMode = -1;
+        overTitle = title;
         if ((int) score > best) best = (int) score;
         if (listener != null) listener.onBaseDestroyed(wave, kills, (int) score);
     }
@@ -256,7 +297,8 @@ public class Game {
             updateEffects(dt);
             return;
         }
-        scrap += dt * SCRAP_RATE;
+        scrap += dt * (SCRAP_RATE + population * SCRAP_PER_POP);
+        updateFood(dt);
         updateWave(dt);
         updateHero(dt);
         updateZombies(dt);
@@ -285,6 +327,23 @@ public class Game {
         }
     }
 
+    private void updateFood(float dt) {
+        if (population <= 0) return;
+        float gain = farms.size() * FARM_FOOD;
+        float cost = population * FOOD_PER_POP;
+        food += (gain - cost) * dt;
+        if (food <= 0f) {
+            food = 0f;
+            starveT += dt;
+            if (starveT >= STARVE_INTERVAL) {
+                starveT = 0f;
+                losePopulation();
+            }
+        } else {
+            starveT = Math.max(0f, starveT - dt);
+        }
+    }
+
     private void updateWave(float dt) {
         if (prep) {
             phaseT -= dt;
@@ -308,10 +367,16 @@ public class Game {
         } else if (zombies.isEmpty()) {
             int bonus = 6 + wave * 2;
             scrap += bonus;
+            food += CLEAR_FOOD;
             score += wave * 10;
             prep = true;
             phaseT = 8f;
-            say("清场 +" + bonus);
+            boolean grew = false;
+            if (population < POP_CAP && food >= 12f) {
+                population++;
+                grew = true;
+            }
+            say(grew ? "清场 +" + bonus + " · 收留 +1 人" : "清场 +" + bonus);
         }
     }
 
@@ -395,6 +460,22 @@ public class Game {
                     }
                 }
             }
+            if (!blocked) {
+                for (int f = 0; f < farms.size(); f++) {
+                    Farm s = farms.get(f);
+                    if (s.dead) continue;
+                    if (dist(s.x, s.y, z.x, z.y) < z.r + s.r + 2f) {
+                        blocked = true;
+                        if (z.cd <= 0) {
+                            z.cd = z.rate;
+                            s.hp -= z.dmg;
+                            s.flash = 1f;
+                            if (s.hp <= 0) s.dead = true;
+                        }
+                        break;
+                    }
+                }
+            }
             if (blocked) continue;
 
             float dx = base.x - z.x, dy = base.y - z.y;
@@ -453,6 +534,14 @@ public class Game {
         for (Iterator<Turret> it = turrets.iterator(); it.hasNext(); ) {
             if (it.next().dead) it.remove();
         }
+        for (int i = 0; i < farms.size(); i++) {
+            Farm s = farms.get(i);
+            if (s.dead) burst(s.x, s.y, COL_DIM, 8);
+            else s.flash = Math.max(0f, s.flash - 0.08f);
+        }
+        for (Iterator<Farm> it = farms.iterator(); it.hasNext(); ) {
+            if (it.next().dead) it.remove();
+        }
     }
 
     private void updateTurrets(float dt) {
@@ -482,7 +571,7 @@ public class Game {
 
     public void build(int kind) {
         if (mode != MODE_PLAY) return;
-        if (kind == 2) { // 修基地
+        if (kind == BUILD_REPAIR) {
             if (!canAfford(COST_REPAIR)) { say("废料不够"); return; }
             if (base.hp >= base.maxHp) { say("基地完好"); return; }
             scrap -= COST_REPAIR;
@@ -491,14 +580,15 @@ public class Game {
             say("基地 +30");
             return;
         }
-        if (kind != 0 && kind != 1) return;
+        if (kind != BUILD_TURRET && kind != BUILD_FARM && kind != BUILD_WALL) return;
         buildMode = (buildMode == kind) ? -1 : kind;
     }
 
     /** 点击战场：建造中则放置，返回是否成功。 */
     public boolean place(float x, float y) {
         if (mode != MODE_PLAY || buildMode < 0) return false;
-        int cost = buildMode == 0 ? COST_TURRET : COST_WALL;
+        int cost = buildMode == BUILD_TURRET ? COST_TURRET
+                : buildMode == BUILD_FARM ? COST_FARM : COST_WALL;
         if (!canAfford(cost)) { say("废料不够"); return false; }
         float d = dist(x, y, base.x, base.y);
         if (d < 42f) { say("离基地太近"); return false; }
@@ -510,12 +600,20 @@ public class Game {
         for (int i = 0; i < turrets.size(); i++) {
             if (dist(turrets.get(i).x, turrets.get(i).y, x, y) < 26f) { say("这里太挤"); return false; }
         }
-        if (buildMode == 0 && turrets.size() >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
-        if (buildMode == 1 && walls.size() >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
-        if (buildMode == 0) {
+        for (int i = 0; i < farms.size(); i++) {
+            if (dist(farms.get(i).x, farms.get(i).y, x, y) < 26f) { say("这里太挤"); return false; }
+        }
+        if (buildMode == BUILD_TURRET && turrets.size() >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
+        if (buildMode == BUILD_FARM && farms.size() >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
+        if (buildMode == BUILD_WALL && walls.size() >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
+        if (buildMode == BUILD_TURRET) {
             Turret t = new Turret();
             t.x = x; t.y = y; t.hp = t.maxHp;
             turrets.add(t);
+        } else if (buildMode == BUILD_FARM) {
+            Farm f = new Farm();
+            f.x = x; f.y = y; f.hp = f.maxHp;
+            farms.add(f);
         } else {
             Wall w = new Wall();
             w.x = x; w.y = y; w.hp = w.maxHp;

@@ -26,7 +26,7 @@ public class GameView extends View {
 
     // 布局
     private float arenaLeft, arenaTop, arenaSize, scale;
-    private final RectF[] btns = {new RectF(), new RectF(), new RectF()};
+    private final RectF[] btns = {new RectF(), new RectF(), new RectF(), new RectF()};
     private final RectF startBtn = new RectF();
     private final RectF updateBtn = new RectF();
     private final Updater updater;
@@ -110,7 +110,7 @@ public class GameView extends View {
 
     // ---- 布局 ----
     private void layoutArena(int w, int h) {
-        float topBar = dp(54), botBar = dp(76);
+        float topBar = dp(76), botBar = dp(76);
         float availW = w - dp(16);
         float availH = h - topBar - botBar;
         arenaSize = Math.min(availW, availH);
@@ -118,11 +118,14 @@ public class GameView extends View {
         arenaTop = topBar + Math.max(0, (availH - arenaSize) / 2f);
         scale = arenaSize / Game.W;
 
-        float bw = (arenaSize - dp(16)) / 3f;
+        int n = btns.length;
+        float gap = dp(6);
+        float bw = (arenaSize - dp(16) - (n - 1) * gap) / n;
         float by = h - botBar + dp(10);
         float bh = dp(52);
-        for (int i = 0; i < 3; i++) {
-            btns[i].set(arenaLeft + dp(8) + i * (bw + dp(8)), by, arenaLeft + dp(8) + i * (bw + dp(8)) + bw, by + bh);
+        for (int i = 0; i < n; i++) {
+            float bx = arenaLeft + dp(8) + i * (bw + gap);
+            btns[i].set(bx, by, bx + bw, by + bh);
         }
         float sw = Math.min(dp(196), arenaSize - dp(48)), sh = dp(52);
         float sy = arenaTop + arenaSize * 0.60f;
@@ -262,6 +265,19 @@ public class GameView extends View {
     private static float clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 
     private void drawStructures(Canvas c) {
+        for (Game.Farm s : game.farms) {
+            float x = wx(s.x), y = wy(s.y), r = s.r * scale;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(s.flash > 0.4f ? TEXT2 : OK);
+            rect.set(x - r, y - r, x + r, y + r);
+            c.drawRoundRect(rect, dp(3), dp(3), p);
+            p.setColor(0x990E1520);
+            float lw = dp(2);
+            c.drawRect(x - r * 0.55f, y - r * 0.72f, x - r * 0.55f + lw, y + r * 0.72f, p);
+            c.drawRect(x - lw / 2f, y - r * 0.72f, x + lw / 2f, y + r * 0.72f, p);
+            c.drawRect(x + r * 0.55f - lw, y - r * 0.72f, x + r * 0.55f, y + r * 0.72f, p);
+            if (s.hp < s.maxHp) hpPip(c, x, y + r + dp(3), s.r * 2f, s.hp / s.maxHp);
+        }
         for (Game.Wall s : game.walls) {
             float x = wx(s.x), y = wy(s.y), r = s.r * scale;
             p.setStyle(Paint.Style.FILL);
@@ -373,18 +389,30 @@ public class GameView extends View {
         p.setStyle(Paint.Style.FILL);
         p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(dp(17));
+        p.setTextSize(dp(16));
         p.setColor(TEXT);
-        c.drawText("僵尸围城", arenaLeft + dp(2), arenaTop - dp(30), p);
+        c.drawText("僵尸围城", arenaLeft + dp(2), arenaTop - dp(50), p);
 
         p.setTextAlign(Paint.Align.RIGHT);
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         p.setTextSize(dp(13));
         p.setColor(TEXT2);
-        c.drawText((int) game.scrap + " 废料", arenaLeft + arenaSize, arenaTop - dp(30), p);
+        c.drawText((int) game.scrap + " 废料", arenaLeft + arenaSize, arenaTop - dp(50), p);
 
-        // 状态条
-        float barY = arenaTop - dp(22), barW = arenaSize, barH = dp(4);
+        // 人口 / 粮食
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(dp(12.5f));
+        p.setColor(TEXT);
+        c.drawText("人口 " + game.population + "/" + Game.POP_CAP, arenaLeft + dp(2), arenaTop - dp(29), p);
+
+        p.setTextAlign(Paint.Align.RIGHT);
+        float food = game.food;
+        p.setColor(food <= 1f ? DANGER : (food < game.population ? WARN : TEXT));
+        c.drawText("粮食 " + (int) food, arenaLeft + arenaSize, arenaTop - dp(29), p);
+
+        // 基地血条
+        float barY = arenaTop - dp(20), barW = arenaSize, barH = dp(4);
         p.setColor(LINE);
         rect.set(arenaLeft, barY, arenaLeft + barW, barY + barH);
         c.drawRoundRect(rect, dp(2), dp(2), p);
@@ -395,6 +423,7 @@ public class GameView extends View {
 
         // 波次标签
         p.setTextAlign(Paint.Align.LEFT);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         p.setTextSize(dp(11));
         p.setColor(TEXT3);
         String label;
@@ -411,14 +440,18 @@ public class GameView extends View {
     }
 
     private void drawDock(Canvas c) {
-        String[] names = {"炮塔", "路障", "修基地"};
-        int[] costs = {Game.COST_TURRET, Game.COST_WALL, Game.COST_REPAIR};
-        for (int i = 0; i < 3; i++) {
+        String[] names = {"炮塔", "农田", "路障", "修基地"};
+        int[] costs = {Game.COST_TURRET, Game.COST_FARM, Game.COST_WALL, Game.COST_REPAIR};
+        for (int i = 0; i < btns.length; i++) {
             RectF r = btns[i];
             boolean on = game.buildMode == i;
+            boolean capped = (i == Game.BUILD_TURRET && game.turrets.size() >= Game.MAX_TURRETS)
+                    || (i == Game.BUILD_FARM && game.farms.size() >= Game.MAX_FARMS)
+                    || (i == Game.BUILD_WALL && game.walls.size() >= Game.MAX_WALLS);
             boolean dis = game.mode != Game.MODE_PLAY
                     || game.scrap < costs[i]
-                    || (i == 2 && game.base.hp >= game.base.maxHp);
+                    || capped
+                    || (i == Game.BUILD_REPAIR && game.base.hp >= game.base.maxHp);
             p.setStyle(Paint.Style.FILL);
             p.setColor(on ? ACCENT : SURFACE);
             c.drawRoundRect(r, dp(10), dp(10), p);
@@ -428,11 +461,11 @@ public class GameView extends View {
 
             p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            p.setTextSize(dp(13));
+            p.setTextSize(dp(12.5f));
             p.setColor(on ? 0xFF0E1520 : (dis ? withAlpha(TEXT, 0.35f) : TEXT));
             c.drawText(names[i], r.centerX(), r.centerY() - dp(2), p);
             p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
-            p.setTextSize(dp(11));
+            p.setTextSize(dp(10.5f));
             p.setColor(on ? 0xCC0E1520 : (dis ? withAlpha(TEXT3, 0.5f) : TEXT3));
             c.drawText(String.valueOf(costs[i]), r.centerX(), r.centerY() + dp(13), p);
         }
@@ -458,6 +491,7 @@ public class GameView extends View {
         String[] lines = {
                 "拖动画布走位，英雄自动开火",
                 "僵尸从四面扑向中央基地",
+                "农田产粮，人口吃粮并产废料",
                 "击杀换废料，造炮塔、立路障"
         };
         for (int i = 0; i < lines.length; i++) {
@@ -496,16 +530,16 @@ public class GameView extends View {
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
         p.setTextSize(dp(22));
         p.setColor(DANGER);
-        c.drawText("基地陷落", cx, cy, p);
+        c.drawText(game.overTitle, cx, cy, p);
 
         p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.NORMAL));
         p.setTextSize(dp(13));
         p.setColor(TEXT2);
         c.drawText("撑到第 " + game.wave + " 波", cx, cy + dp(28), p);
-        c.drawText("击杀 " + game.kills + " · 得分 " + (int) game.score, cx, cy + dp(50), p);
+        c.drawText("击杀 " + game.kills + " · 人口 " + game.population, cx, cy + dp(50), p);
         p.setColor(TEXT3);
         p.setTextSize(dp(12));
-        c.drawText("最高分 " + game.best, cx, cy + dp(72), p);
+        c.drawText("得分 " + (int) game.score + " · 最高分 " + game.best, cx, cy + dp(72), p);
 
         p.setStyle(Paint.Style.FILL);
         p.setColor(ACCENT);
@@ -545,7 +579,7 @@ public class GameView extends View {
                     if (startBtn.contains(x, y)) game.start();
                     return true;
                 }
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < btns.length; i++) {
                     if (btns[i].contains(x, y)) {
                         game.build(i);
                         return true;
