@@ -26,10 +26,19 @@ public class GameView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint grassPaint = new Paint();
+    private final Paint spritePaint = new Paint();
     private final Matrix grassMatrix = new Matrix();
     private Bitmap grassTile;
     private BitmapShader grassShader;
     private final RectF rect = new RectF();
+    private final RectF spriteRect = new RectF();
+
+    // 像素画精灵
+    private Bitmap sprShadow, sprBase, sprTurret, sprFarm, sprWall, sprSite;
+    private final Bitmap[] sprWarrior = new Bitmap[2];
+    private final Bitmap[] sprArcher = new Bitmap[2];
+    private final Bitmap[] sprBuilder = new Bitmap[2];
+    private final Bitmap[][] sprZombie = new Bitmap[3][2];
 
     private long lastFrame;
     private boolean running;
@@ -69,13 +78,35 @@ public class GameView extends View {
     public GameView(Context c) {
         super(c);
         density = getResources().getDisplayMetrics().density;
-        grassTile = BitmapFactory.decodeResource(getResources(), R.drawable.grass_tile);
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inScaled = false;   // 像素画按原始像素读入，避免系统按密度预缩放
+        grassTile = BitmapFactory.decodeResource(getResources(), R.drawable.grass_tile, opts);
         if (grassTile != null) {
             grassShader = new BitmapShader(grassTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
             grassPaint.setShader(grassShader);
             grassPaint.setFilterBitmap(false);   // 像素画用最近邻，保持硬边
             grassPaint.setAntiAlias(false);
         }
+        spritePaint.setFilterBitmap(false);
+        spritePaint.setAntiAlias(false);
+        sprShadow = loadSprite(R.drawable.spr_shadow, opts);
+        sprBase = loadSprite(R.drawable.spr_base, opts);
+        sprTurret = loadSprite(R.drawable.spr_turret, opts);
+        sprFarm = loadSprite(R.drawable.spr_farm, opts);
+        sprWall = loadSprite(R.drawable.spr_wall, opts);
+        sprSite = loadSprite(R.drawable.spr_site, opts);
+        sprWarrior[0] = loadSprite(R.drawable.spr_warrior_0, opts);
+        sprWarrior[1] = loadSprite(R.drawable.spr_warrior_1, opts);
+        sprArcher[0] = loadSprite(R.drawable.spr_archer_0, opts);
+        sprArcher[1] = loadSprite(R.drawable.spr_archer_1, opts);
+        sprBuilder[0] = loadSprite(R.drawable.spr_builder_0, opts);
+        sprBuilder[1] = loadSprite(R.drawable.spr_builder_1, opts);
+        sprZombie[0][0] = loadSprite(R.drawable.spr_zombie_walker_0, opts);
+        sprZombie[0][1] = loadSprite(R.drawable.spr_zombie_walker_1, opts);
+        sprZombie[1][0] = loadSprite(R.drawable.spr_zombie_runner_0, opts);
+        sprZombie[1][1] = loadSprite(R.drawable.spr_zombie_runner_1, opts);
+        sprZombie[2][0] = loadSprite(R.drawable.spr_zombie_brute_0, opts);
+        sprZombie[2][1] = loadSprite(R.drawable.spr_zombie_brute_1, opts);
         prefs = ((MainActivity) getContext()).prefs();
         game.listener = (day, kills, score) -> {
             int best = prefs.getInt("best", 0);
@@ -172,6 +203,56 @@ public class GameView extends View {
             newBtn.setEmpty();
         }
         updatePanelLayout();
+    }
+
+    private Bitmap loadSprite(int res, BitmapFactory.Options opts) {
+        return BitmapFactory.decodeResource(getResources(), res, opts);
+    }
+
+    private void drawSprite(Canvas c, Bitmap bmp, float worldX, float worldY,
+                            float worldW, float worldH, boolean flip) {
+        if (bmp == null) return;
+        float cx = wx(worldX), cy = wy(worldY);
+        float sw = worldW * scale, sh = worldH * scale;
+        if (!flip) {
+            spriteRect.set(cx - sw / 2f, cy - sh / 2f, cx + sw / 2f, cy + sh / 2f);
+            c.drawBitmap(bmp, null, spriteRect, spritePaint);
+        } else {
+            c.save();
+            c.translate(cx, cy);
+            c.scale(-1f, 1f);
+            spriteRect.set(-sw / 2f, -sh / 2f, sw / 2f, sh / 2f);
+            c.drawBitmap(bmp, null, spriteRect, spritePaint);
+            c.restore();
+        }
+    }
+
+    private void drawSpriteRotated(Canvas c, Bitmap bmp, float worldX, float worldY,
+                                   float worldSize, float degrees) {
+        if (bmp == null) return;
+        float cx = wx(worldX), cy = wy(worldY), s = worldSize * scale;
+        c.save();
+        c.translate(cx, cy);
+        c.rotate(degrees);
+        spriteRect.set(-s / 2f, -s / 2f, s / 2f, s / 2f);
+        c.drawBitmap(bmp, null, spriteRect, spritePaint);
+        c.restore();
+    }
+
+    private void drawShadow(Canvas c, float worldX, float worldY, float worldSize) {
+        if (sprShadow == null) return;
+        drawSprite(c, sprShadow, worldX, worldY + worldSize * 0.30f,
+                worldSize * 0.82f, worldSize * 0.28f, false);
+    }
+
+    private void progressBar(Canvas c, float sx, float sy, float wWorld, float ratio, int color) {
+        float w = wWorld * scale;
+        float h = dp(2.5f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0x8025313F);
+        c.drawRect(sx - w / 2f, sy, sx + w / 2f, sy + h, p);
+        p.setColor(color);
+        c.drawRect(sx - w / 2f, sy, sx - w / 2f + w * clamp01(ratio), sy + h, p);
     }
 
     private float dp(float v) { return v * density; }
@@ -276,26 +357,12 @@ public class GameView extends View {
             c.drawLine(arenaLeft, y, arenaLeft + arenaW, y, stroke);
         }
 
-        // 基地
+        // 基地（像素画）
         float bx = wx(game.base.x), by = wy(game.base.y);
-        float pulse = 1f + (float) Math.sin(game.base.pulse * 2.6f) * 0.05f;
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0x1F4EA1FF);
-        c.drawCircle(bx, by, 30f * scale * pulse, p);
-        p.setColor(game.base.flash > 0.4f ? DANGER : ACCENT);
-        c.drawCircle(bx, by, game.base.r * scale, p);
-        p.setColor(0xD9FFFFFF);
-        c.drawCircle(bx, by, game.base.r * scale * 0.42f, p);
-        stroke.setColor(0x804EA1FF);
-        stroke.setStrokeWidth(dp(1));
-        c.drawCircle(bx, by, (game.base.r + 4f) * scale, stroke);
-
+        drawShadow(c, game.base.x, game.base.y, 60f);
+        drawSprite(c, sprBase, game.base.x, game.base.y, 60f, 60f, false);
         float ratio = game.base.hp / game.base.maxHp;
-        stroke.setColor(ratio > 0.5f ? OK : DANGER);
-        stroke.setStrokeWidth(dp(2.5f));
-        rect.set(bx - (game.base.r + 8f) * scale, by - (game.base.r + 8f) * scale,
-                bx + (game.base.r + 8f) * scale, by + (game.base.r + 8f) * scale);
-        c.drawArc(rect, -90f, 360f * ratio, false, stroke);
+        progressBar(c, bx, by - 34f * scale, 40f, ratio, ratio > 0.5f ? OK : DANGER);
         c.restore();
     }
 
@@ -312,158 +379,80 @@ public class GameView extends View {
 
     private void drawStructures(Canvas c) {
         for (Game.Farm s : game.farms) {
-            float x = wx(s.x), y = wy(s.y), r = s.r * scale;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(s.flash > 0.4f ? TEXT2 : OK);
-            rect.set(x - r, y - r, x + r, y + r);
-            c.drawRoundRect(rect, dp(3), dp(3), p);
-            p.setColor(0x990E1520);
-            float lw = dp(2);
-            c.drawRect(x - r * 0.55f, y - r * 0.72f, x - r * 0.55f + lw, y + r * 0.72f, p);
-            c.drawRect(x - lw / 2f, y - r * 0.72f, x + lw / 2f, y + r * 0.72f, p);
-            c.drawRect(x + r * 0.55f - lw, y - r * 0.72f, x + r * 0.55f, y + r * 0.72f, p);
-            if (s.hp < s.maxHp) hpPip(c, x, y + r + dp(3), s.r * 2f, s.hp / s.maxHp);
+            drawShadow(c, s.x, s.y, 44f);
+            drawSprite(c, sprFarm, s.x, s.y, 44f, 44f, false);
+            if (s.hp < s.maxHp) hpPip(c, wx(s.x), wy(s.y) - 25f * scale, s.r * 2f, s.hp / s.maxHp);
         }
         for (Game.Wall s : game.walls) {
-            float x = wx(s.x), y = wy(s.y), r = s.r * scale;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(s.flash > 0.4f ? TEXT2 : 0xC0A9B7C6);
-            rect.set(x - r, y - r, x + r, y + r);
-            c.drawRoundRect(rect, dp(4), dp(4), p);
-            stroke.setColor(0x59EDF2F7);
-            stroke.setStrokeWidth(dp(1));
-            c.drawRoundRect(rect, dp(4), dp(4), stroke);
-            if (s.hp < s.maxHp) hpPip(c, x, y + r + dp(3), s.r * 2f, s.hp / s.maxHp);
+            drawShadow(c, s.x, s.y, 44f);
+            drawSprite(c, sprWall, s.x, s.y, 44f, 44f, false);
+            if (s.hp < s.maxHp) hpPip(c, wx(s.x), wy(s.y) - 25f * scale, s.r * 2f, s.hp / s.maxHp);
         }
         for (Game.Turret t : game.turrets) {
-            float x = wx(t.x), y = wy(t.y), r = t.r * scale;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(t.flash > 0.4f ? TEXT2 : 0xFF2C3A4B);
-            rect.set(x - r, y - r, x + r, y + r);
-            c.drawRoundRect(rect, dp(5), dp(5), p);
-            stroke.setColor(0x664EA1FF);
-            stroke.setStrokeWidth(dp(1));
-            c.drawRoundRect(rect, dp(5), dp(5), stroke);
-            c.save();
-            c.rotate((float) Math.toDegrees(t.aim), x, y);
-            p.setColor(ACCENT);
-            c.drawRect(x - r * 0.15f, y - dp(2.5f), x + r * 1.15f, y + dp(2.5f), p);
-            c.restore();
-            p.setColor(ACCENT);
-            c.drawCircle(x, y, r * 0.42f, p);
-            p.setColor(SURFACE);
-            c.drawCircle(x, y, r * 0.18f, p);
-            if (t.hp < t.maxHp) hpPip(c, x, y - r - dp(5), t.r * 2f, t.hp / t.maxHp);
+            drawShadow(c, t.x, t.y, 44f);
+            drawSpriteRotated(c, sprTurret, t.x, t.y, 44f, (float) Math.toDegrees(t.aim));
+            if (t.hp < t.maxHp) hpPip(c, wx(t.x), wy(t.y) - 25f * scale, t.r * 2f, t.hp / t.maxHp);
         }
     }
 
     private void drawSites(Canvas c) {
         for (Game.Site s : game.sites) {
-            float x = wx(s.x), y = wy(s.y), r = s.r * scale;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(withAlpha(SITE, 0.55f));
-            rect.set(x - r, y - r, x + r, y + r);
-            c.drawRoundRect(rect, dp(5), dp(5), p);
-            stroke.setColor(s.flash > 0.1f ? ACCENT : 0x66FFFFFF);
-            stroke.setStrokeWidth(dp(1.2f));
-            c.drawRoundRect(rect, dp(5), dp(5), stroke);
-
-            // 进度环
-            stroke.setColor(ACCENT);
-            stroke.setStrokeWidth(dp(3));
-            rect.set(x - r * 0.62f, y - r * 0.62f, x + r * 0.62f, y + r * 0.62f);
-            c.drawArc(rect, -90f, 360f * clamp01(s.progress), false, stroke);
-
-            // 小图标：炮塔 / 农田 / 路障
-            p.setColor(0xCCFFFFFF);
-            if (s.kind == Game.BUILD_TURRET) {
-                c.drawCircle(x, y, dp(4), p);
-            } else if (s.kind == Game.BUILD_FARM) {
-                rect.set(x - dp(5), y - dp(5), x + dp(5), y + dp(5));
-                c.drawRect(rect, p);
-            } else {
-                rect.set(x - dp(6), y - dp(2), x + dp(6), y + dp(2));
-                c.drawRect(rect, p);
-            }
+            drawShadow(c, s.x, s.y, 44f);
+            drawSprite(c, sprSite, s.x, s.y, 44f, 44f, false);
+            progressBar(c, wx(s.x), wy(s.y) - 26f * scale, 32f, s.progress,
+                    s.flash > 0.1f ? ACCENT : TEXT3);
         }
     }
 
     private void drawBuilders(Canvas c) {
         for (Game.Builder b : game.builders) {
-            float x = wx(b.x), y = wy(b.y), r = b.r * scale;
             boolean working = b.target != null
                     && Math.hypot(b.x - b.target.x, b.y - b.target.y) <= Game.CELL * 0.5f;
-            float bob = working ? (float) Math.abs(Math.sin(b.phase * 2.2f)) * dp(1.6f) : 0f;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0x33F2A93B);
-            c.drawCircle(x, y - bob, r + dp(3), p);
-            p.setColor(WARN);
-            c.drawCircle(x, y - bob, r, p);
-            p.setColor(0xFF3A2E12);
-            c.drawCircle(x, y - bob, r * 0.38f, p);
-            if (working) {
-                stroke.setColor(0x99F2A93B);
-                stroke.setStrokeWidth(dp(1));
-                c.drawCircle(x, y - bob, r + dp(6), stroke);
-            }
+            int frame = ((int) (b.phase * (working ? 0.9f : 0.6f)) & 1);
+            boolean flip = (float) Math.cos(b.aim) < 0f;
+            drawShadow(c, b.x, b.y, 24f);
+            drawSprite(c, sprBuilder[frame], b.x, b.y, 24f, 24f, flip);
         }
     }
 
     private void drawZombies(Canvas c) {
         for (Game.Zombie z : game.zombies) {
-            float x = wx(z.x), y = wy(z.y), r = z.r * scale;
-            int col = z.type == 1 ? WARN : DANGER;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(z.flash > 0.4f ? blend(col, Color.WHITE, 0.5f) : col);
-            c.drawCircle(x, y, r, p);
-            if (z.type == 2) {
-                stroke.setColor(0xB3FFFFFF);
-                stroke.setStrokeWidth(dp(2.5f));
-                c.drawCircle(x, y, r - dp(1), stroke);
+            if (z.dead) continue;
+            int type = z.type < 0 ? 0 : (z.type > 2 ? 2 : z.type);
+            float size = type == 0 ? 30f : (type == 1 ? 26f : 44f);
+            float cadence = type == 1 ? 1.4f : 0.8f;
+            int frame = ((int) (z.wob * cadence)) & 1;
+            boolean flip = z.x > game.base.x;
+            drawShadow(c, z.x, z.y, size);
+            drawSprite(c, sprZombie[type][frame], z.x, z.y, size, size, flip);
+            if (z.hp < z.maxHp) {
+                hpPip(c, wx(z.x), wy(z.y) - size * 0.55f * scale, z.r * 2f, z.hp / z.maxHp);
             }
-            float ex = (float) Math.cos(z.wob) * dp(2), ey = (float) Math.sin(z.wob) * dp(2);
-            p.setColor(0xE6FFFFFF);
-            c.drawCircle(x - r * 0.32f + ex, y - r * 0.2f + ey, dp(1.6f), p);
-            c.drawCircle(x + r * 0.32f + ex, y - r * 0.2f + ey, dp(1.6f), p);
-            if (z.hp < z.maxHp) hpPip(c, x, y - r - dp(5), z.r * 2f, z.hp / z.maxHp);
         }
     }
 
     private void drawUnits(Canvas c) {
         for (Game.Unit u : game.units) {
             if (u.dead) continue;
-            float x = wx(u.x), y = wy(u.y), r = u.r * scale;
             boolean warrior = u.kind == Game.UNIT_WARRIOR;
-            int col = warrior ? 0xFF9CC7FF : 0xFFB58CFF;
-
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(withAlpha(col, 0.22f));
-            c.drawCircle(x, y, r + dp(3.5f), p);
-            p.setColor(u.flash > 0.35f ? Color.WHITE : col);
-            c.drawCircle(x, y, r, p);
-
-            c.save();
-            c.rotate((float) Math.toDegrees(u.aim), x, y);
-            if (warrior) {
-                p.setColor(0xF2FFFFFF);
-                c.drawRect(x + r * 0.15f, y - dp(1.7f), x + r + dp(5f), y + dp(1.7f), p);
-            } else {
-                stroke.setColor(0xE6FFFFFF);
-                stroke.setStrokeWidth(dp(1.7f));
-                rect.set(x + r * 0.05f, y - r * 0.95f, x + r * 1.05f, y + r * 0.95f);
-                c.drawArc(rect, -70f, 140f, false, stroke);
+            float size = warrior ? 32f : 30f;
+            boolean moving = u.pathIdx < u.path.length;
+            boolean inRange = false;
+            if (u.target != null) {
+                float dx = u.target.x - u.x, dy = u.target.y - u.y;
+                float reach = u.range + u.target.r;
+                inRange = dx * dx + dy * dy <= reach * reach;
             }
-            c.restore();
-
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(0xFF0E1520);
-            if (warrior) {
-                rect.set(x - r * 0.5f, y - r * 0.58f, x + r * 0.08f, y - r * 0.02f);
-                c.drawRoundRect(rect, dp(2), dp(2), p);
-            } else {
-                c.drawCircle(x, y, r * 0.28f, p);
+            int frame = (moving || inRange) ? ((int) (game.base.pulse * 6f) & 1) : 0;
+            boolean flip;
+            if (u.target != null) flip = u.target.x < u.x;
+            else flip = (float) Math.cos(u.aim) < 0f;
+            drawShadow(c, u.x, u.y, size);
+            drawSprite(c, warrior ? sprWarrior[frame] : sprArcher[frame],
+                    u.x, u.y, size, size, flip);
+            if (u.hp < u.maxHp) {
+                hpPip(c, wx(u.x), wy(u.y) - size * 0.58f * scale, u.r * 2f + 4f, u.hp / u.maxHp);
             }
-            if (u.hp < u.maxHp) hpPip(c, x, y - r - dp(5), u.r * 2f + 2f, u.hp / u.maxHp);
         }
     }
 
