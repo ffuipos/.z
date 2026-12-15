@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.1";
+    private String versionName = "0.2.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -45,6 +45,8 @@ public class HudView extends View {
     private float steerR, steerY, leftX, rightX;
     private float gasR, gasX, gasY;
     private float brakeR, brakeX, brakeY;
+    private float modeR, modeX, modeY;
+    private boolean lastOnFoot;
 
     private final RectF menuPanel = new RectF();
     private final RectF overPanel = new RectF();
@@ -62,14 +64,15 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.1";
+            if (versionName == null) versionName = "0.2.0";
         } catch (Exception ignored) {
-            versionName = "0.1";
+            versionName = "0.2.0";
         }
         setFocusable(true);
         setClickable(true);
         setBackgroundColor(Color.TRANSPARENT);
         lastState = engine.state;
+        lastOnFoot = engine.onFoot;
     }
 
     private float dp(float v) { return v * density; }
@@ -90,6 +93,9 @@ public class HudView extends View {
         brakeR = dp(29f);
         brakeX = w - dp(152f);
         brakeY = h - dp(63f);
+        modeR = dp(27f);
+        modeX = w - dp(70f);
+        modeY = h - dp(164f);
 
         float mw = Math.min(dp(520f), w - dp(32f));
         float mh = Math.min(dp(300f), h - dp(24f));
@@ -121,6 +127,14 @@ public class HudView extends View {
             if (state != GameEngine.STATE_PLAY) clearInputs();
             lastState = state;
         }
+        if (state == GameEngine.STATE_PLAY) {
+            if (engine.onFoot != lastOnFoot) {
+                clearInputs();
+                lastOnFoot = engine.onFoot;
+            }
+        } else {
+            lastOnFoot = engine.onFoot;
+        }
 
         if (state == GameEngine.STATE_MENU) {
             drawMenu(c);
@@ -142,9 +156,9 @@ public class HudView extends View {
         float top = menuPanel.top;
         drawTitleCentered(c, "末日行者", cx, top + dp(68f), 40f, C_AMBER);
         drawText(c, "废土驾驶 · 无尽公路", cx, top + dp(98f), 14f, C_DIM, Paint.Align.CENTER, false);
-        drawText(c, "按住右下「油门」出发，左右转向；别撞废车，油桶和维修箱能救命。",
+        drawText(c, "按住「油门」出发，左右转向；撞残骸掉耐久，冲出公路会伤车。",
                 cx, top + dp(134f), 10.5f, C_DIM, Paint.Align.CENTER, false);
-        drawText(c, "丧尸可以碾过去，但会磨损车身；冲出公路会减速并持续掉耐久。",
+        drawText(c, "停车按「下车」，步行搜刮路边物资箱；油桶/维修箱能救命，丧尸会咬人。",
                 cx, top + dp(156f), 10.5f, C_DIM, Paint.Align.CENTER, false);
         drawText(c, "最佳里程  " + Math.max(engine.bestDistance, (int) engine.distance) + " m",
                 cx, top + dp(190f), 13f, C_AMBER, Paint.Align.CENTER, true);
@@ -165,13 +179,21 @@ public class HudView extends View {
         tmp.set(left, top, left + leftW, top + ph);
         drawPanel(c, tmp, 13f, C_PANEL, C_BORDER);
         drawText(c, "末日公路", left + dp(12f), top + dp(17f), 10f, C_DIM, Paint.Align.LEFT, false);
-        String speedStr = String.valueOf((int) (engine.speed * 3.6f));
-        drawTitle(c, speedStr, left + dp(12f), top + dp(48f), 34f, C_TEXT);
-        float sw = textWidth(speedStr, 34f, true);
-        drawText(c, "km/h", left + dp(12f) + sw + dp(4f), top + dp(47f), 10f,
-                C_DIM, Paint.Align.LEFT, false);
-        drawText(c, "行驶 " + (int) engine.distance + " m  ·  击杀 " + engine.kills,
-                left + dp(12f), top + dp(64f), 9.5f, C_DIM, Paint.Align.LEFT, false);
+        if (engine.onFoot) {
+            drawTitle(c, "徒步搜索", left + dp(12f), top + dp(45f), 21f, C_AMBER);
+            float cdx = engine.footX - engine.carX;
+            int carDist = (int) Math.sqrt(cdx * cdx + engine.footZ * engine.footZ);
+            drawText(c, "离车 " + carDist + " m  ·  行驶 " + (int) engine.distance + " m",
+                    left + dp(12f), top + dp(64f), 9f, C_DIM, Paint.Align.LEFT, false);
+        } else {
+            String speedStr = String.valueOf((int) (engine.speed * 3.6f));
+            drawTitle(c, speedStr, left + dp(12f), top + dp(48f), 34f, C_TEXT);
+            float sw = textWidth(speedStr, 34f, true);
+            drawText(c, "km/h", left + dp(12f) + sw + dp(4f), top + dp(47f), 10f,
+                    C_DIM, Paint.Align.LEFT, false);
+            drawText(c, "行驶 " + (int) engine.distance + " m  ·  击杀 " + engine.kills,
+                    left + dp(12f), top + dp(64f), 9.5f, C_DIM, Paint.Align.LEFT, false);
+        }
 
         float rightW = Math.min(dp(265f), Math.max(dp(175f), w * 0.34f));
         float rx = w - dp(12f) - rightW;
@@ -195,17 +217,24 @@ public class HudView extends View {
             drawPill(c, "已冲出公路！正在减速并损伤底盘", w / 2f, top + ph + dp(54f),
                     0xD93A1612, 0xCCFF6B5B, 0xFFFFD7D1);
         }
-        if (engine.runTime < 8f) {
-            drawText(c, "油门前进 · 左右转向 · 收集油桶与维修箱",
-                    w / 2f, h - dp(122f), 9.5f, C_FAINT, Paint.Align.CENTER, false);
+        if (engine.onFoot) {
+            drawCarCompass(c);
+            drawText(c, "前进/后退/左右移动 · 靠近物资自动拾取 · 回车站旁「上车」",
+                    w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
+        } else if (engine.runTime < 8f) {
+            drawText(c, "油门前进 · 左右转向 · 收集油桶与维修箱 · 路边物资箱可下车搜",
+                    w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
         }
 
-        // 转向按钮
-        drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0);
-        drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0);
-        // 刹车 / 油门
-        drawPedal(c, brakeX, brakeY, brakeR, "刹车", false, brakePointer >= 0);
-        drawPedal(c, gasX, gasY, gasR, "油门", true, gasPointer >= 0);
+        boolean foot = engine.onFoot;
+        // 转向/步行左右
+        drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0, foot ? "左移" : "左转");
+        drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0, foot ? "右移" : "右转");
+        // 刹车/油门或后退/前进
+        drawPedal(c, brakeX, brakeY, brakeR, foot ? "后退" : "刹车", false, brakePointer >= 0);
+        drawPedal(c, gasX, gasY, gasR, foot ? "前进" : "油门", true, gasPointer >= 0);
+        // 下车/上车
+        drawModeButton(c, foot, engine.nearCar);
     }
 
     private void drawOver(Canvas c) {
@@ -228,7 +257,7 @@ public class HudView extends View {
     // ---------------------------------------------------------------
     // 控件
     // ---------------------------------------------------------------
-    private void drawSteerButton(Canvas c, float cx, float cy, float r, int dir, boolean pressed) {
+    private void drawSteerButton(Canvas c, float cx, float cy, float r, int dir, boolean pressed, String label) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(pressed ? 0xCC6B3E22 : 0xAA1B1512);
         c.drawCircle(cx, cy, r, p);
@@ -251,7 +280,7 @@ public class HudView extends View {
         }
         path.close();
         c.drawPath(path, p);
-        drawText(c, dir < 0 ? "左转" : "右转", cx, cy + r + dp(17f), 9f,
+        drawText(c, label, cx, cy + r + dp(17f), 9f,
                 pressed ? C_AMBER : C_DIM, Paint.Align.CENTER, false);
     }
 
@@ -266,6 +295,50 @@ public class HudView extends View {
         c.drawCircle(cx, cy, r, p);
         drawText(c, label, cx, cy + (gas ? dp(6f) : dp(5f)), gas ? 16f : 12f,
                 pressed ? 0xFF20140C : C_TEXT, Paint.Align.CENTER, true);
+    }
+
+    /** 步行时屏幕下方的小罗盘箭头，指向停着的车（上=车在前方，下=车在身后）。 */
+    private void drawCarCompass(Canvas c) {
+        float dx = engine.carX - engine.footX;
+        float dz = -engine.footZ; // 车的 z=0，角色 z=footZ；+z 是屏幕下方
+        float angle = (float) Math.toDegrees(Math.atan2(dx, -dz));
+        float cx = w / 2f;
+        float cy = h - dp(172f);
+        float r = dp(21f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xAA130F0D);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.5f));
+        p.setColor(0xCCFFC16B);
+        c.drawCircle(cx, cy, r, p);
+        c.save();
+        c.rotate(angle, cx, cy);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(C_AMBER);
+        path.reset();
+        path.moveTo(cx, cy - dp(12f));
+        path.lineTo(cx + dp(8.5f), cy + dp(9f));
+        path.lineTo(cx, cy + dp(4f));
+        path.lineTo(cx - dp(8.5f), cy + dp(9f));
+        path.close();
+        c.drawPath(path, p);
+        c.restore();
+        drawText(c, "车", cx, cy + r + dp(13f), 9f, C_AMBER, Paint.Align.CENTER, true);
+    }
+
+    private void drawModeButton(Canvas c, boolean foot, boolean nearCar) {
+        float cx = modeX, cy = modeY, r = modeR;
+        boolean enabled = !foot || nearCar;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(!enabled ? 0x99130F0D : (foot ? 0xCC2A5D42 : 0xCC6B3E22));
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.8f));
+        p.setColor(!enabled ? 0x557F7466 : (foot ? 0xCC9CE287 : 0xFFFFC16B));
+        c.drawCircle(cx, cy, r, p);
+        drawText(c, foot ? "上车" : "下车", cx, cy + dp(4.5f), 12f,
+                enabled ? C_TEXT : 0x997F7466, Paint.Align.CENTER, true);
     }
 
     private void drawRectButton(Canvas c, RectF r, String label, boolean primary) {
@@ -433,6 +506,10 @@ public class HudView extends View {
         }
         // STATE_PLAY
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            if (hit(x, y, modeX, modeY, modeR)) {
+                engine.requestToggleVehicle();
+                return true;
+            }
             pressButton(e.getPointerId(idx), x, y);
             return true;
         }

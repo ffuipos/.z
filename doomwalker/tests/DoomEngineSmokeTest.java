@@ -87,6 +87,127 @@ public class DoomEngineSmokeTest {
         check(o.offRoad, "offroad flag");
         check(o.health < h0, "offroad drains health");
 
+        // ===== 下车步行 =====
+        GameEngine foot = new GameEngine();
+        foot.startNewRun();
+        foot.items.clear();
+        foot.requestToggleVehicle();
+        foot.update(1f / 60f);
+        check(foot.onFoot, "should get out of car");
+        check(foot.speed == 0f, "car stops on exit");
+        check(foot.nearCar, "exit beside car");
+        check(Math.abs(foot.footX - foot.carX) > 1.2f, "exit to side of car");
+
+        // 走路不改里程、不耗油，前进键让 z 变小（向屏幕里走）
+        float walkDistance = foot.distance;
+        float walkFuel = foot.fuel;
+        float walkHealth = foot.health;
+        float z0 = foot.footZ;
+        foot.inputGas = true;
+        for (int i = 0; i < 20; i++) foot.update(1f / 60f);
+        foot.inputGas = false;
+        check(foot.footZ < z0 - 0.5f, "foot forward reduces z: " + foot.footZ);
+        check(foot.distance == walkDistance, "walking does not add driving distance");
+        check(foot.fuel == walkFuel, "walking does not burn fuel");
+        check(foot.health == walkHealth, "no zombie nearby, no damage");
+
+        // 左右移动
+        float fx0 = foot.footX;
+        foot.inputLeft = true;
+        for (int i = 0; i < 15; i++) foot.update(1f / 60f);
+        foot.inputLeft = false;
+        check(foot.footX < fx0, "foot left decreases x");
+        float fx1 = foot.footX;
+        foot.inputRight = true;
+        for (int i = 0; i < 15; i++) foot.update(1f / 60f);
+        foot.inputRight = false;
+        check(foot.footX > fx1, "foot right increases x");
+
+        // 离车太远不能上车
+        GameEngine far = new GameEngine();
+        far.startNewRun();
+        far.requestToggleVehicle();
+        far.update(1f / 60f);
+        far.footX = -9.5f;
+        far.footZ = -20f;
+        far.update(1f / 60f);
+        check(!far.nearCar, "far from car");
+        far.requestToggleVehicle();
+        far.update(1f / 60f);
+        check(far.onFoot, "cannot enter car from far away");
+        check(far.message.contains("先回到车旁"), "distance hint when trying to enter far away");
+
+        // 靠近车辆可重新上车
+        GameEngine enter = new GameEngine();
+        enter.startNewRun();
+        enter.requestToggleVehicle();
+        enter.update(1f / 60f);
+        enter.requestToggleVehicle();
+        enter.update(1f / 60f);
+        check(!enter.onFoot, "get back in car when beside it");
+        check(enter.speed == 0f, "car stays stopped after entering");
+
+        // 路肩物资箱：只能步行搜
+        GameEngine cacheFoot = new GameEngine();
+        cacheFoot.startNewRun();
+        cacheFoot.requestToggleVehicle();
+        cacheFoot.update(1f / 60f);
+        cacheFoot.items.clear();
+        cacheFoot.fuel = 30f;
+        cacheFoot.health = 50f;
+        GameEngine.Item cache = new GameEngine.Item();
+        cache.type = GameEngine.ITEM_CACHE;
+        cache.x = cacheFoot.footX;
+        cache.z = cacheFoot.footZ;
+        cacheFoot.items.add(cache);
+        cacheFoot.update(1f / 60f);
+        check(cacheFoot.fuel == 50f, "cache gives +20 fuel on foot: " + cacheFoot.fuel);
+        check(cacheFoot.health == 62f, "cache gives +12 health on foot: " + cacheFoot.health);
+        check(cacheFoot.items.isEmpty(), "cache removed when searched on foot");
+
+        GameEngine cacheCar = new GameEngine();
+        cacheCar.startNewRun();
+        cacheCar.items.clear();
+        cacheCar.fuel = 30f;
+        cacheCar.health = 50f;
+        GameEngine.Item cache2 = new GameEngine.Item();
+        cache2.type = GameEngine.ITEM_CACHE;
+        cache2.x = cacheCar.carX;
+        cache2.z = 0f;
+        cacheCar.items.add(cache2);
+        cacheCar.update(1f / 60f);
+        check(cacheCar.fuel < 30f && cacheCar.health == 50f, "cache cannot be collected by car");
+
+        // 步行可以捡油桶
+        GameEngine canFoot = new GameEngine();
+        canFoot.startNewRun();
+        canFoot.requestToggleVehicle();
+        canFoot.update(1f / 60f);
+        canFoot.items.clear();
+        canFoot.fuel = 30f;
+        GameEngine.Item can2 = new GameEngine.Item();
+        can2.type = GameEngine.ITEM_FUEL;
+        can2.x = canFoot.footX;
+        can2.z = canFoot.footZ;
+        canFoot.items.add(can2);
+        canFoot.update(1f / 60f);
+        check(canFoot.fuel == 60f, "foot fuel pickup: " + canFoot.fuel);
+
+        // 步行时丧尸会追咬
+        GameEngine bite = new GameEngine();
+        bite.startNewRun();
+        bite.requestToggleVehicle();
+        bite.update(1f / 60f);
+        bite.items.clear();
+        bite.health = 90f;
+        GameEngine.Item biter = new GameEngine.Item();
+        biter.type = GameEngine.ITEM_ZOMBIE;
+        biter.x = bite.footX;
+        biter.z = bite.footZ;
+        bite.items.add(biter);
+        bite.update(1f / 30f);
+        check(bite.health < 90f, "on-foot zombie attacks: " + bite.health);
+
         // 耐久归零结束
         GameEngine d = new GameEngine();
         d.startNewRun();

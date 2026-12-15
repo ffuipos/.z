@@ -3,7 +3,7 @@
 横版 2D 像素塔防 + 自动守军。安卓原生 Java 版（`Canvas` 逐帧绘制，不用 WebView、不引入第三方库），
 另附一份网页试玩版 `zombie-siege.html`。
 
-> 同仓库的另一款独立安卓游戏：**《末日行者》**——OpenGL ES 3D 废土车辆求生。源码在 `doomwalker/`，发行标签 `doomwalker-v*`，详见 [doomwalker/README.md](doomwalker/README.md)。
+> 同仓库的另一款独立安卓游戏：**《末日行者》**——OpenGL ES 3D 废土车辆求生，可下车步行搜刮物资。源码在 `doomwalker/`，发行标签 `doomwalker-v*`，详见 [doomwalker/README.md](doomwalker/README.md)。
 
 ## 玩法
 

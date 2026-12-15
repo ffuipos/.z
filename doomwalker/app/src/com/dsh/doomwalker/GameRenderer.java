@@ -166,12 +166,30 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         drawSky();
 
-        float carX = engine.carX;
-        float camX = carX * 0.58f;
-        float camY = 4.9f;
-        float camZ = 9.8f;
-        Matrix.setLookAtM(view, 0, camX, camY, camZ, carX * 0.72f, 1.45f, -7.5f, 0f, 1f, 0f);
-        Matrix.perspectiveM(proj, 0, 57f + Math.min(32f, engine.speed) * 0.20f, aspect, 0.5f, 260f);
+        float camX, camY, camZ, lookX, lookY, lookZ, fov;
+        if (engine.onFoot) {
+            // 步行：第三人称跟在角色身后 7.4 米；角色走远时车会留在身后
+            float fx = engine.footX;
+            float fz = engine.footZ;
+            camX = fx * 0.88f;
+            camY = 3.6f;
+            camZ = fz + 7.4f;
+            lookX = fx * 0.94f;
+            lookY = 1.15f;
+            lookZ = fz - 4.4f;
+            fov = 60f;
+        } else {
+            float carX = engine.carX;
+            camX = carX * 0.58f;
+            camY = 4.9f;
+            camZ = 9.8f;
+            lookX = carX * 0.72f;
+            lookY = 1.45f;
+            lookZ = -7.5f;
+            fov = 57f + Math.min(32f, engine.speed) * 0.20f;
+        }
+        Matrix.setLookAtM(view, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
+        Matrix.perspectiveM(proj, 0, fov, aspect, 0.5f, 260f);
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
 
         GLES20.glUseProgram(mainProgram);
@@ -186,6 +204,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawRoadsideProps();
         drawWorldItems();
         drawCar();
+        if (engine.onFoot) drawPlayer();
 
         // 简单的 GL 错误检查（开发时发现着色器/缓冲问题）
         int err = GLES20.glGetError();
@@ -468,10 +487,71 @@ public class GameRenderer implements GLSurfaceView.Renderer {
                         sceneTime * 120f, 0, 0, false);
             } else if (it.type == GameEngine.ITEM_WRECK) {
                 drawStaticWreck(it.x, it.z, 0f, 0.96f);
+            } else if (it.type == GameEngine.ITEM_CACHE) {
+                drawSupplyCache(it.x, it.z, bob, it.phase);
             } else {
                 drawZombie(it.x, it.z, it.phase, bob);
             }
         }
+    }
+
+    private void drawSupplyCache(float x, float z, float bob, float phase) {
+        // 路肩物资箱：木箱 + 深色铁箍 + 可在远处看到的绿色信标
+        part(null, x, 0.40f, z, 0.95f, 0.70f, 0.70f, 0xFF6A4A2B, 0, 0, 0, false);
+        part(null, x, 0.79f, z, 1.02f, 0.12f, 0.78f, 0xFF33261A, 0, 0, 0, false);
+        part(null, x - 0.31f, 0.42f, z, 0.10f, 0.74f, 0.75f, 0xFF2B2118, 0, 0, 0, false);
+        part(null, x + 0.31f, 0.42f, z, 0.10f, 0.74f, 0.75f, 0xFF2B2118, 0, 0, 0, false);
+        part(null, x, 0.46f, z - 0.365f, 0.34f, 0.18f, 0.05f, 0xFFE0B458, 0, 0, 0, false);
+        part(null, x, 1.62f + bob * 0.7f, z, 0.23f, 0.34f, 0.23f, 0xFF9CE287,
+                sceneTime * 110f + phase, 0, 0, false);
+        part(null, x, 1.62f + bob * 0.7f, z, 0.12f, 0.46f, 0.12f, 0xFFC7F7B1,
+                -sceneTime * 135f, 0, 0, false);
+    }
+
+    private void drawPlayer() {
+        float px = engine.footX;
+        float pz = engine.footZ;
+        boolean walking = engine.inputLeft || engine.inputRight || engine.inputGas || engine.inputBrake;
+        float stride = walking ? (float) Math.sin(sceneTime * 10.5f) : 0f;
+        float bobY = walking ? Math.abs((float) Math.sin(sceneTime * 10.5f)) * 0.035f : 0f;
+        Matrix.setIdentityM(parent, 0);
+        Matrix.translateM(parent, 0, px, bobY, pz);
+        Matrix.rotateM(parent, 0, engine.footYaw, 0f, 1f, 0f);
+
+        int pants = 0xFF2F3F48;
+        int jacket = 0xFF3F7283;
+        int pack = 0xFF6A4B2E;
+        int skin = 0xFFD7A377;
+        int cap = 0xFFC4612A;
+        int dark = 0xFF1D1A17;
+
+        // 地面影子
+        part(parent, 0f, 0.055f, 0f, 1.18f, 0.02f, 1.10f, 0xFF100C0A, 0, 0, 0, false);
+
+        float legFwd = stride * 0.22f;
+        float armFwd = -legFwd * 0.78f;
+        // 腿 + 靴（前后摆动）
+        part(parent, -0.18f, 0.50f, legFwd, 0.24f, 0.90f, 0.28f, pants, 0, 0, 0, false);
+        part(parent, -0.18f, 0.09f, legFwd - 0.06f, 0.27f, 0.17f, 0.38f, dark, 0, 0, 0, false);
+        part(parent, 0.18f, 0.50f, -legFwd, 0.24f, 0.90f, 0.28f, pants, 0, 0, 0, false);
+        part(parent, 0.18f, 0.09f, -legFwd - 0.06f, 0.27f, 0.17f, 0.38f, dark, 0, 0, 0, false);
+        // 躯干
+        part(parent, 0f, 1.27f, 0f, 0.64f, 0.66f, 0.36f, jacket, 0, 0, 0, false);
+        // 背包（从追尾镜头能看到的棕色背包和顶卷）
+        part(parent, 0f, 1.29f, 0.27f, 0.56f, 0.64f, 0.32f, pack, 0, 0, 0, false);
+        part(parent, 0f, 1.64f, 0.27f, 0.46f, 0.16f, 0.28f, 0xFF4B3421, 0, 0, 0, false);
+        part(parent, -0.23f, 1.28f, 0.29f, 0.08f, 0.64f, 0.34f, 0xFF2B2118, 0, 0, 0, false);
+        part(parent, 0.23f, 1.28f, 0.29f, 0.08f, 0.64f, 0.34f, 0xFF2B2118, 0, 0, 0, false);
+        // 手臂 + 手（与腿反向摆动）
+        part(parent, -0.43f, 1.27f, armFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
+        part(parent, 0.43f, 1.27f, -armFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
+        part(parent, -0.43f, 0.93f, armFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
+        part(parent, 0.43f, 0.93f, -armFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
+        // 围脖、头、橙色毛线帽
+        part(parent, 0f, 1.62f, 0f, 0.38f, 0.10f, 0.32f, 0xFFD6C3A4, 0, 0, 0, false);
+        part(parent, 0f, 1.80f, 0f, 0.38f, 0.34f, 0.36f, skin, 0, 0, 0, false);
+        part(parent, 0f, 2.01f, 0f, 0.42f, 0.16f, 0.40f, cap, 0, 0, 0, false);
+        part(parent, 0f, 1.93f, 0.02f, 0.44f, 0.08f, 0.42f, 0xFF8F4520, 0, 0, 0, false);
     }
 
     private void drawZombie(float x, float z, float phase, float bob) {
@@ -490,7 +570,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private void drawCar() {
         float carX = engine.carX;
         float sp = engine.speed;
-        float steer = (engine.inputRight ? 1f : 0f) - (engine.inputLeft ? 1f : 0f);
+        float steer = engine.onFoot ? 0f
+                : (engine.inputRight ? 1f : 0f) - (engine.inputLeft ? 1f : 0f);
         float move = Math.min(1f, sp / 24f);
         float bounce = (float) Math.sin(sceneTime * 12f) * 0.025f * Math.min(1f, sp / 12f);
         float yaw = -steer * 8.5f * move;
