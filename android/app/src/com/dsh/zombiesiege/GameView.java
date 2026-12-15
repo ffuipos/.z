@@ -34,7 +34,7 @@ public class GameView extends View {
     private final RectF spriteRect = new RectF();
 
     // 像素画精灵
-    private Bitmap sprShadow, sprGovernment, sprTurret, sprFarm, sprWall, sprSite;
+    private Bitmap sprShadow, sprGovernment, sprTurret, sprFarm, sprCityWall, sprGate, sprSite;
     private final Bitmap[] sprWater = new Bitmap[2];
     private Bitmap sprBridge;
     private final Bitmap[] sprMountain = new Bitmap[2];
@@ -70,7 +70,7 @@ public class GameView extends View {
     private int lastMode = Game.MODE_MENU;
     private int panelMode;            // 0 无 / 3 拆除 / 4 采集 / 5 全图建筑面板
     private int selCol = -1, selRow = -1;
-    private int placementKind = -1;   // -1 未选 / 炮塔 / 农田 / 路障 / 中央政府
+    private int placementKind = -1;   // -1 未选 / 炮塔 / 农田 / 城墙 / 城门 / 中央政府
 
     // 人物选择
     private Game.Unit selectedUnit;
@@ -114,7 +114,8 @@ public class GameView extends View {
         sprGovernment = loadSprite(R.drawable.spr_government, opts);
         sprTurret = loadSprite(R.drawable.spr_turret, opts);
         sprFarm = loadSprite(R.drawable.spr_farm, opts);
-        sprWall = loadSprite(R.drawable.spr_wall, opts);
+        sprCityWall = loadSprite(R.drawable.spr_city_wall, opts);
+        sprGate = loadSprite(R.drawable.spr_gate, opts);
         sprSite = loadSprite(R.drawable.spr_site, opts);
         sprWater[0] = loadSprite(R.drawable.spr_water_0, opts);
         sprWater[1] = loadSprite(R.drawable.spr_water_1, opts);
@@ -535,7 +536,8 @@ public class GameView extends View {
         for (Game.Wall s : game.walls) {
             if (!inView(s.x, s.y, 48f)) continue;
             drawShadow(c, s.x, s.y, 44f);
-            drawSprite(c, sprWall, s.x, s.y, 44f, 44f, false);
+            drawSprite(c, s.kind == Game.BUILD_GATE ? sprGate : sprCityWall,
+                    s.x, s.y, 44f, 44f, false);
             if (s.hp < s.maxHp) hpPip(c, wx(s.x), wy(s.y) - 25f * scale, s.r * 2f, s.hp / s.maxHp);
         }
         for (Game.Turret t : game.turrets) {
@@ -792,9 +794,9 @@ public class GameView extends View {
         panelRect.setEmpty();
         for (int i = 0; i < actionBtns.length; i++) actionBtns[i].setEmpty();
         if (panelMode == 0) return;
-        int n = panelMode == 5 ? 4 : 2;
+        int n = panelMode == 5 ? 5 : 2;
         float pw = panelMode == 5
-                ? Math.min(dp(430), Math.max(dp(280), arenaW - dp(16)))
+                ? Math.min(dp(620), Math.max(dp(300), arenaW - dp(16)))
                 : Math.min(dp(380), Math.max(dp(220), arenaW - dp(16)));
         float ph = dp(70);
         float px = arenaLeft + (arenaW - pw) / 2f;
@@ -810,14 +812,6 @@ public class GameView extends View {
         }
     }
 
-    private int siteCount(int kind) {
-        int n = 0;
-        for (int i = 0; i < game.sites.size(); i++) {
-            if (game.sites.get(i).kind == kind) n++;
-        }
-        return n;
-    }
-
     private String costLabel(int kind) {
         int w = Game.costWood(kind), st = Game.costStone(kind);
         if (st > 0) return w + "木 " + st + "石";
@@ -827,31 +821,26 @@ public class GameView extends View {
     private int buildKindForOption(int index) {
         if (index == 0) return Game.BUILD_TURRET;
         if (index == 1) return Game.BUILD_FARM;
-        if (index == 2) return Game.BUILD_WALL;
-        if (index == 3) return Game.BUILD_GOVERNMENT;
+        if (index == 2) return Game.BUILD_CITY_WALL;
+        if (index == 3) return Game.BUILD_GATE;
+        if (index == 4) return Game.BUILD_GOVERNMENT;
         return -1;
     }
 
     private String buildName(int kind) {
         if (kind == Game.BUILD_TURRET) return "炮塔";
         if (kind == Game.BUILD_FARM) return "农田";
-        if (kind == Game.BUILD_WALL) return "路障";
+        if (kind == Game.BUILD_CITY_WALL) return "城墙";
+        if (kind == Game.BUILD_GATE) return "城门";
         if (kind == Game.BUILD_GOVERNMENT) return "中央政府";
         return "建筑";
     }
 
     private boolean buildOptionDisabled(int index) {
-        if (index < 0 || index > 3) return true;
-        if (index == 3) return game.hasGovernment();
+        if (index < 0 || index > 4) return true;
+        if (index == 4) return game.hasGovernment();
         int kind = buildKindForOption(index);
-        if (game.wood < Game.costWood(kind) || game.stone < Game.costStone(kind)) return true;
-        if (kind == Game.BUILD_TURRET
-                && game.turrets.size() + siteCount(Game.BUILD_TURRET) >= Game.MAX_TURRETS) return true;
-        if (kind == Game.BUILD_FARM
-                && game.farms.size() + siteCount(Game.BUILD_FARM) >= Game.MAX_FARMS) return true;
-        if (kind == Game.BUILD_WALL
-                && game.walls.size() + siteCount(Game.BUILD_WALL) >= Game.MAX_WALLS) return true;
-        return false;
+        return game.wood < Game.costWood(kind) || game.stone < Game.costStone(kind);
     }
 
     private void drawBuildPanel(Canvas c) {
@@ -870,14 +859,15 @@ public class GameView extends View {
         String[] names;
         String[] subs;
         if (panelMode == 5) {
-            n = 4;
+            n = 5;
             label = placementKind < 0 ? "选择建筑 · 再点「建筑」按钮收起"
                     : "点击地图放置：" + buildName(placementKind);
-            names = new String[]{"炮塔", "农田", "路障", "中央政府"};
+            names = new String[]{"炮塔", "农田", "城墙", "城门", "中央政府"};
             subs = new String[]{
                     costLabel(Game.BUILD_TURRET),
                     costLabel(Game.BUILD_FARM),
-                    costLabel(Game.BUILD_WALL),
+                    costLabel(Game.BUILD_CITY_WALL),
+                    costLabel(Game.BUILD_GATE),
                     game.hasGovernment() ? "已设立" : "免费 · 唯一"
             };
         } else {
@@ -915,8 +905,9 @@ public class GameView extends View {
                 dis = buildOptionDisabled(i);
                 selected = placementKind == buildKindForOption(i);
             } else if (panelMode == 3 && i == 0) {
-                dis = !(content == Game.CELL_WALL || content == Game.CELL_TURRET
-                        || content == Game.CELL_FARM || content == Game.CELL_SITE);
+                dis = !(content == Game.CELL_WALL || content == Game.CELL_GATE
+                        || content == Game.CELL_TURRET || content == Game.CELL_FARM
+                        || content == Game.CELL_SITE);
             } else if (panelMode == 4 && i == 0) {
                 dis = !(content == Game.CELL_TREE || content == Game.CELL_ROCK);
             }
@@ -1125,7 +1116,7 @@ public class GameView extends View {
 
     private void handlePanelAction(int index) {
         if (panelMode == 5) {
-            if (index < 0 || index > 3 || buildOptionDisabled(index)) return;
+            if (index < 0 || index > 4 || buildOptionDisabled(index)) return;
             int kind = buildKindForOption(index);
             placementKind = (placementKind == kind) ? -1 : kind;
             return;
@@ -1256,8 +1247,9 @@ public class GameView extends View {
             selCol = col;
             selRow = row;
             panelMode = 4;
-        } else if (content == Game.CELL_WALL || content == Game.CELL_TURRET
-                || content == Game.CELL_FARM || content == Game.CELL_SITE) {
+        } else if (content == Game.CELL_WALL || content == Game.CELL_GATE
+                || content == Game.CELL_TURRET || content == Game.CELL_FARM
+                || content == Game.CELL_SITE) {
             selCol = col;
             selRow = row;
             panelMode = 3;
@@ -1312,7 +1304,7 @@ public class GameView extends View {
                     return true;
                 }
                 if (panelMode != 0) {
-                    int n = panelMode == 5 ? 4 : 2;
+                    int n = panelMode == 5 ? 5 : 2;
                     for (int i = 0; i < n; i++) {
                         if (actionBtns[i].contains(x, y)) {
                             handlePanelAction(i);

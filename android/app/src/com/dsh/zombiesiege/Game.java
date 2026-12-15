@@ -74,17 +74,19 @@ public class Game {
     public static final int COST_TURRET_STONE = 8;
     public static final int COST_FARM_WOOD = 12;
     public static final int COST_FARM_STONE = 0;
-    public static final int COST_WALL_WOOD = 8;
-    public static final int COST_WALL_STONE = 0;
+    public static final int COST_CITY_WALL_WOOD = 8;
+    public static final int COST_CITY_WALL_STONE = 6;
+    public static final int COST_GATE_WOOD = 10;
+    public static final int COST_GATE_STONE = 6;
 
-    public static final int MAX_WALLS = 100;
-    public static final int MAX_TURRETS = 40;
-    public static final int MAX_FARMS = 20;
+    public static final float CITY_WALL_HP = 160f;
+    public static final float GATE_HP = 110f;
 
     public static final int BUILD_TURRET = 0;
     public static final int BUILD_FARM = 1;
-    public static final int BUILD_WALL = 2;
-    public static final int BUILD_GOVERNMENT = 3;
+    public static final int BUILD_CITY_WALL = 2;
+    public static final int BUILD_GATE = 3;
+    public static final int BUILD_GOVERNMENT = 4;
 
     // 格子里的内容（同时作为 cellGrid 里的编号）
     public static final int CELL_EMPTY = 0;
@@ -98,6 +100,7 @@ public class Game {
     public static final int CELL_RIVER = 8;
     public static final int CELL_MOUNTAIN = 9;
     public static final int CELL_BRIDGE = 10;
+    public static final int CELL_GATE = 11;
 
     public static final int OBSTACLE_TREE = 0;
     public static final int OBSTACLE_ROCK = 1;
@@ -136,7 +139,8 @@ public class Game {
     public static final int MAX_BUILDERS = 6;
     public static final float BUILDER_SPEED = 92f;
     private static final float WORK_REACH = CELL * 1.5f;
-    public static final float WORK_WALL = 7f;      // 工人工时
+    public static final float WORK_CITY_WALL = 8f;   // 工人工时
+    public static final float WORK_GATE = 9f;
     public static final float WORK_FARM = 10f;
     public static final float WORK_TURRET = 12f;
 
@@ -171,8 +175,10 @@ public class Game {
         public float wanderT;
     }
 
+    /** 城墙 / 城门：kind 区分。城门允许己方人物通过，僵尸仍会撞上并攻击。 */
     public static class Wall {
-        public float x, y, r = STRUCT_R, hp, maxHp = 65f, flash;
+        public float x, y, r = STRUCT_R, hp, maxHp = CITY_WALL_HP, flash;
+        public int kind = BUILD_CITY_WALL;
         public boolean dead;
     }
 
@@ -294,7 +300,7 @@ public class Game {
     public int builderCount = START_BUILDERS;
     private float spawnAcc;
     private float spawnRate;
-    public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 农田 / 2 路障
+    public int buildMode = -1;   // -1 无 / 0 炮塔 / 1 农田 / 2 城墙 / 3 城门
     private int spawnCounter = 0;
     public float shake;
 
@@ -1080,12 +1086,18 @@ public class Game {
             setCell(s.col, s.row, CELL_FARM);
         } else {
             Wall w = new Wall();
-            w.x = s.x; w.y = s.y; w.hp = w.maxHp;
+            w.kind = s.kind;
+            w.x = s.x; w.y = s.y;
+            w.maxHp = s.kind == BUILD_GATE ? GATE_HP : CITY_WALL_HP;
+            w.hp = w.maxHp;
             walls.add(w);
-            setCell(s.col, s.row, CELL_WALL);
+            setCell(s.col, s.row, s.kind == BUILD_GATE ? CELL_GATE : CELL_WALL);
         }
         burst(s.x, s.y, COL_OK, 8);
-        say(s.kind == BUILD_TURRET ? "炮塔建成" : s.kind == BUILD_FARM ? "农田建成" : "路障建成");
+        String built = s.kind == BUILD_TURRET ? "炮塔建成"
+                : s.kind == BUILD_FARM ? "农田建成"
+                : s.kind == BUILD_GATE ? "城门建成" : "城墙建成";
+        sayAt(s.x, s.y, built);
     }
 
     // ---- 守军：战士 / 弓箭手（自动寻路） ----
@@ -1552,7 +1564,8 @@ public class Game {
         }
         for (int i = 0; i < walls.size(); i++) {
             Wall w = walls.get(i);
-            setCell(cellCol(w.x), cellRow(w.y), CELL_WALL);
+            setCell(cellCol(w.x), cellRow(w.y),
+                    w.kind == BUILD_GATE ? CELL_GATE : CELL_WALL);
         }
         for (int i = 0; i < turrets.size(); i++) {
             Turret t = turrets.get(i);
@@ -2071,18 +2084,22 @@ public class Game {
     public static int costWood(int kind) {
         if (kind == BUILD_TURRET) return COST_TURRET_WOOD;
         if (kind == BUILD_FARM) return COST_FARM_WOOD;
-        if (kind == BUILD_WALL) return COST_WALL_WOOD;
+        if (kind == BUILD_CITY_WALL) return COST_CITY_WALL_WOOD;
+        if (kind == BUILD_GATE) return COST_GATE_WOOD;
         return 0;
     }
 
     public static int costStone(int kind) {
         if (kind == BUILD_TURRET) return COST_TURRET_STONE;
+        if (kind == BUILD_CITY_WALL) return COST_CITY_WALL_STONE;
+        if (kind == BUILD_GATE) return COST_GATE_STONE;
         return 0;
     }
 
     public void build(int kind) {
         if (mode != MODE_PLAY) return;
-        if (kind != BUILD_TURRET && kind != BUILD_FARM && kind != BUILD_WALL) return;
+        if (kind != BUILD_TURRET && kind != BUILD_FARM
+                && kind != BUILD_CITY_WALL && kind != BUILD_GATE) return;
         buildMode = (buildMode == kind) ? -1 : kind;
     }
 
@@ -2111,14 +2128,16 @@ public class Game {
         return cellContent(col, row) == CELL_EMPTY;
     }
 
-    /** 空格和石桥可以行走。 */
+    /** 空格和石桥可以自然行走（用于僵尸刷怪/游荡选点）。 */
     public boolean cellWalkable(int col, int row) {
         int c = cellContent(col, row);
         return c == CELL_EMPTY || c == CELL_BRIDGE;
     }
 
+    /** 己方人物可以通过城门，但不能穿过城墙/建筑/地形。 */
     private boolean cellBlocksUnits(int col, int row) {
-        return !cellWalkable(col, row);
+        int c = cellContent(col, row);
+        return c != CELL_EMPTY && c != CELL_BRIDGE && c != CELL_GATE;
     }
 
     /** 僵尸寻路只避开自然地形、树木石头和中央政府，会撞上玩家建筑并攻击。 */
@@ -2201,17 +2220,15 @@ public class Game {
         }
     }
 
-    /** 在指定格子上放置工地。 */
+    /** 在指定格子上放置工地；除了中央政府以外不再限制建筑数量。 */
     public boolean buildAt(int col, int row, int kind) {
         if (mode != MODE_PLAY) return false;
-        if (kind != BUILD_TURRET && kind != BUILD_FARM && kind != BUILD_WALL) return false;
+        if (kind != BUILD_TURRET && kind != BUILD_FARM
+                && kind != BUILD_CITY_WALL && kind != BUILD_GATE) return false;
         if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) { say("点到地图外"); return false; }
         if (!cellBuildable(col, row)) { sayAt((col + 0.5f) * CELL, (row + 0.5f) * CELL, "这里不能建造"); return false; }
         int cw = costWood(kind), cs = costStone(kind);
         if (wood < cw || stone < cs) { say("材料不够"); return false; }
-        if (kind == BUILD_TURRET && turrets.size() + countSites(BUILD_TURRET) >= MAX_TURRETS) { say("炮塔已满 " + MAX_TURRETS); return false; }
-        if (kind == BUILD_FARM && farms.size() + countSites(BUILD_FARM) >= MAX_FARMS) { say("农田已满 " + MAX_FARMS); return false; }
-        if (kind == BUILD_WALL && walls.size() + countSites(BUILD_WALL) >= MAX_WALLS) { say("路障已满 " + MAX_WALLS); return false; }
 
         Site s = new Site();
         s.kind = kind;
@@ -2219,7 +2236,8 @@ public class Game {
         s.x = (col + 0.5f) * CELL;
         s.y = (row + 0.5f) * CELL;
         s.work = kind == BUILD_TURRET ? WORK_TURRET
-                : kind == BUILD_FARM ? WORK_FARM : WORK_WALL;
+                : kind == BUILD_FARM ? WORK_FARM
+                : kind == BUILD_GATE ? WORK_GATE : WORK_CITY_WALL;
         sites.add(s);
         setCell(col, row, CELL_SITE);
         wood -= cw;
@@ -2258,7 +2276,8 @@ public class Game {
 
     public int refundWood(int col, int row) {
         int content = cellContent(col, row);
-        if (content == CELL_WALL) return COST_WALL_WOOD / 2;
+        if (content == CELL_WALL) return COST_CITY_WALL_WOOD / 2;
+        if (content == CELL_GATE) return COST_GATE_WOOD / 2;
         if (content == CELL_TURRET) return COST_TURRET_WOOD / 2;
         if (content == CELL_FARM) return COST_FARM_WOOD / 2;
         if (content == CELL_SITE) {
@@ -2272,6 +2291,8 @@ public class Game {
 
     public int refundStone(int col, int row) {
         int content = cellContent(col, row);
+        if (content == CELL_WALL) return COST_CITY_WALL_STONE / 2;
+        if (content == CELL_GATE) return COST_GATE_STONE / 2;
         if (content == CELL_TURRET) return COST_TURRET_STONE / 2;
         if (content == CELL_SITE) {
             for (int i = 0; i < sites.size(); i++) {
@@ -2298,10 +2319,13 @@ public class Game {
             if (cellCol(w.x) == col && cellRow(w.y) == row) {
                 walls.remove(i);
                 setCell(col, row, CELL_EMPTY);
-                int rw = COST_WALL_WOOD / 2;
+                boolean gate = w.kind == BUILD_GATE;
+                int rw = (gate ? COST_GATE_WOOD : COST_CITY_WALL_WOOD) / 2;
+                int rs = (gate ? COST_GATE_STONE : COST_CITY_WALL_STONE) / 2;
                 wood += rw;
+                stone += rs;
                 burst(w.x, w.y, COL_DIM, 8);
-                sayAt(w.x, w.y, "路障已拆除 +木" + rw);
+                sayAt(w.x, w.y, (gate ? "城门" : "城墙") + "已拆除 +木" + rw + " 石" + rs);
                 return true;
             }
         }
@@ -2364,7 +2388,7 @@ public class Game {
 
     // ---- 存档 ----
     private static final int SAVE_MAGIC = 0x5A534147;   // "ZSAG"
-    private static final int SAVE_VERSION = 3;
+    private static final int SAVE_VERSION = 4;
 
     public byte[] saveState() {
         try {
@@ -2413,6 +2437,7 @@ public class Game {
             for (int i = 0; i < walls.size(); i++) {
                 Wall w = walls.get(i);
                 out.writeFloat(w.x); out.writeFloat(w.y); out.writeFloat(w.hp);
+                out.writeInt(w.kind);
             }
             out.writeInt(turrets.size());
             for (int i = 0; i < turrets.size(); i++) {
@@ -2559,6 +2584,8 @@ public class Game {
             for (int i = 0; i < n; i++) {
                 Wall w = new Wall();
                 w.x = in.readFloat(); w.y = in.readFloat(); w.hp = in.readFloat();
+                w.kind = in.readInt();
+                w.maxHp = w.kind == BUILD_GATE ? GATE_HP : CITY_WALL_HP;
                 walls.add(w);
             }
             n = in.readInt();
