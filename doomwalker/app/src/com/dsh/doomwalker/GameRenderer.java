@@ -98,6 +98,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private final float[] parent = new float[16];
     private final float[] model = new float[16];
     private final float[] composed = new float[16];
+    private final float[] wheelBase = new float[16];
 
     private long lastNanos;
     private float sceneTime;
@@ -691,24 +692,33 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private void drawWheel(float wx, float wy, float wz, float spin, float steerY) {
-        // 轮胎（外圈）
+        // 轮胎基矩阵：T * Ry(转向) * Rx(滚动) * Rz(轴转到横向)
         Matrix.setIdentityM(model, 0);
         Matrix.translateM(model, 0, wx, wy, wz);
         Matrix.rotateM(model, 0, steerY, 0f, 1f, 0f);
-        Matrix.rotateM(model, 0, 90f, 0f, 0f, 1f);
         Matrix.rotateM(model, 0, spin, 1f, 0f, 0f);
+        Matrix.rotateM(model, 0, 90f, 0f, 0f, 1f);
+        Matrix.multiplyMM(wheelBase, 0, parent, 0, model, 0);
+
+        // 轮胎外圈
+        Matrix.setIdentityM(model, 0);
         Matrix.scaleM(model, 0, 0.48f, 0.28f, 0.48f);
-        Matrix.multiplyMM(composed, 0, parent, 0, model, 0);
+        Matrix.multiplyMM(composed, 0, wheelBase, 0, model, 0);
         drawMesh(cylinderVbo, cylinderCount, composed, 0xFF0E0D0C);
         // 轮毂
         Matrix.setIdentityM(model, 0);
-        Matrix.translateM(model, 0, wx, wy, wz);
-        Matrix.rotateM(model, 0, steerY, 0f, 1f, 0f);
-        Matrix.rotateM(model, 0, 90f, 0f, 0f, 1f);
-        Matrix.rotateM(model, 0, spin, 1f, 0f, 0f);
-        Matrix.scaleM(model, 0, 0.22f, 0.19f, 0.22f);
-        Matrix.multiplyMM(composed, 0, parent, 0, model, 0);
+        Matrix.scaleM(model, 0, 0.22f, 0.18f, 0.22f);
+        Matrix.multiplyMM(composed, 0, wheelBase, 0, model, 0);
         drawMesh(cylinderVbo, cylinderCount, composed, 0xFF726A5D);
+        // 十字轮辐（随滚动旋转，看得出轮胎在滚）
+        Matrix.setIdentityM(model, 0);
+        Matrix.scaleM(model, 0, 0.40f, 0.05f, 0.05f);
+        Matrix.multiplyMM(composed, 0, wheelBase, 0, model, 0);
+        drawMesh(cubeVbo, cubeCount, composed, 0xFF8B8374);
+        Matrix.setIdentityM(model, 0);
+        Matrix.scaleM(model, 0, 0.05f, 0.05f, 0.40f);
+        Matrix.multiplyMM(composed, 0, wheelBase, 0, model, 0);
+        drawMesh(cubeVbo, cubeCount, composed, 0xFF8B8374);
     }
 
     // ---------------------------------------------------------------
