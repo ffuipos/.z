@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.2.1";
+    private String versionName = "0.3.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -47,6 +47,7 @@ public class HudView extends View {
     private float brakeR, brakeX, brakeY;
     private float modeR, modeX, modeY;
     private float joyBaseX, joyBaseY, joyR, joyKnobX, joyKnobY;
+    private float attackR, attackX, attackY;
     private boolean lastOnFoot;
 
     private final RectF menuPanel = new RectF();
@@ -66,9 +67,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.2.1";
+            if (versionName == null) versionName = "0.3.0";
         } catch (Exception ignored) {
-            versionName = "0.2.1";
+            versionName = "0.3.0";
         }
         setFocusable(true);
         setClickable(true);
@@ -103,6 +104,9 @@ public class HudView extends View {
         joyBaseY = h - dp(74f);
         joyKnobX = joyBaseX;
         joyKnobY = joyBaseY;
+        attackR = dp(40f);
+        attackX = w - dp(70f);
+        attackY = h - dp(68f);
 
         float mw = Math.min(dp(520f), w - dp(32f));
         float mh = Math.min(dp(300f), h - dp(24f));
@@ -190,7 +194,7 @@ public class HudView extends View {
             drawTitle(c, "徒步搜索", left + dp(12f), top + dp(45f), 21f, C_AMBER);
             float cdx = engine.footX - engine.carX;
             int carDist = (int) Math.sqrt(cdx * cdx + engine.footZ * engine.footZ);
-            drawText(c, "离车 " + carDist + " m  ·  行驶 " + (int) engine.distance + " m",
+            drawText(c, "离车 " + carDist + " m",
                     left + dp(12f), top + dp(64f), 9f, C_DIM, Paint.Align.LEFT, false);
         } else {
             String speedStr = String.valueOf((int) (engine.speed * 3.6f));
@@ -198,7 +202,7 @@ public class HudView extends View {
             float sw = textWidth(speedStr, 34f, true);
             drawText(c, "km/h", left + dp(12f) + sw + dp(4f), top + dp(47f), 10f,
                     C_DIM, Paint.Align.LEFT, false);
-            drawText(c, "行驶 " + (int) engine.distance + " m  ·  击杀 " + engine.kills,
+            drawText(c, "击杀 " + engine.kills,
                     left + dp(12f), top + dp(64f), 9.5f, C_DIM, Paint.Align.LEFT, false);
         }
 
@@ -229,7 +233,7 @@ public class HudView extends View {
             drawText(c, "拖动轮盘移动 · 靠近物资自动拾取 · 回车站旁「上车」",
                     w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
         } else if (engine.runTime < 8f) {
-            drawText(c, "油门前进 · 左右转向 · 收集油桶与维修箱 · 路边物资箱可下车搜",
+            drawText(c, "油门前进 · 左右转向可掉头 · 路边物资箱可下车搜",
                     w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
         }
 
@@ -237,6 +241,7 @@ public class HudView extends View {
         if (foot) {
             // 步行：虚拟轮盘控制 360° 移动
             drawJoystick(c);
+            drawAttackButton(c);
         } else {
             drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0, "左转");
             drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0, "右转");
@@ -254,11 +259,9 @@ public class HudView extends View {
         drawTitleCentered(c, "旅程结束", cx, top + dp(60f), 32f, C_AMBER);
         drawText(c, engine.overReason == null ? "" : engine.overReason,
                 cx, top + dp(92f), 13f, 0xFFFFB8A8, Paint.Align.CENTER, false);
-        drawText(c, "行驶距离  " + (int) engine.distance + " m",
-                cx, top + dp(130f), 18f, C_TEXT, Paint.Align.CENTER, true);
-        drawText(c, "碾过丧尸  " + engine.kills + " 只", cx, top + dp(158f), 12f,
+        drawText(c, "击杀丧尸  " + engine.kills + " 只", cx, top + dp(136f), 16f,
                 C_DIM, Paint.Align.CENTER, false);
-        drawText(c, "最佳里程  " + engine.bestDistance + " m", cx, top + dp(184f), 12f,
+        drawText(c, "最佳里程  " + engine.bestDistance + " m", cx, top + dp(166f), 14f,
                 C_AMBER, Paint.Align.CENTER, true);
         drawRectButton(c, retryBtn, "再试一次", true);
         drawRectButton(c, menuBtn, "返回标题", false);
@@ -354,6 +357,20 @@ public class HudView extends View {
         p.setColor(joyPointerId >= 0 ? 0xFFFFC16B : 0x88FFBA75);
         c.drawCircle(joyKnobX, joyKnobY, dp(21f), p);
         drawText(c, "移动", joyBaseX, joyBaseY + joyR + dp(17f), 9f, C_DIM, Paint.Align.CENTER, false);
+    }
+
+    /** 步行攻击按钮：点一下挥击一次，冷却时变暗。 */
+    private void drawAttackButton(Canvas c) {
+        boolean ready = engine.attackCooldown <= 0f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(ready ? 0xCC5A3A28 : 0x992A1C14);
+        c.drawCircle(attackX, attackY, attackR, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(2f));
+        p.setColor(ready ? 0xFFFF8A6B : 0x55B0655A);
+        c.drawCircle(attackX, attackY, attackR, p);
+        drawText(c, "攻击", attackX, attackY + dp(6f), 16f,
+                ready ? C_TEXT : 0x99B0655A, Paint.Align.CENTER, true);
     }
 
     private void drawModeButton(Canvas c, boolean foot, boolean nearCar) {
@@ -561,6 +578,10 @@ public class HudView extends View {
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             if (hit(x, y, modeX, modeY, modeR)) {
                 engine.requestToggleVehicle();
+                return true;
+            }
+            if (engine.onFoot && hit(x, y, attackX, attackY, attackR)) {
+                engine.requestAttack();
                 return true;
             }
             if (engine.onFoot && joyPointerId < 0 && hit(x, y, joyBaseX, joyBaseY, joyR * 1.4f)) {

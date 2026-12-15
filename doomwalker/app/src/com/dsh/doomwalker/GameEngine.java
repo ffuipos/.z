@@ -5,8 +5,8 @@ import java.util.Random;
 
 /**
  * 《末日行者》的纯 Java 玩法/物理状态。3D 渲染和 Android 界面都只读这个对象。
- * 车辆固定在 z=0 的“相对前方”，路边物资的 z 向 + 方向流过来。
- * 下车后角色在车辆附近的世界坐标 (footX, footZ) 行走，物资静止、可被捡起。
+ * 世界坐标：x 横向（公路中心 0，路宽 ±4.5，可开范围 ±8），z 纵向（车初始朝 -z 前进）。
+ * 车辆可自由转向（yaw），持续左转/右转可以掉头反向行驶。
  */
 public class GameEngine {
 
@@ -27,20 +27,28 @@ public class GameEngine {
     public static final float FUEL_MAX = 100f;
     public static final float HEALTH_MAX = 100f;
 
+    // 车辆转向（自由驾驶，可掉头）
+    public static final float TURN_RATE = 110f; // 度/秒，满速时
+
     // 下车步行
     public static final float WALK_SPEED = 4.6f;
-    public static final float FOOT_MIN_Z = -26f;
-    public static final float FOOT_MAX_Z = 6f;
+    public static final float FOOT_AHEAD = 26f;   // 车前方步行距离
+    public static final float FOOT_BEHIND = 6f;   // 车后方步行距离
     public static final float FOOT_LIMIT_X = 10f;
     public static final float ENTER_RADIUS = 3.4f;
     public static final float PICKUP_RADIUS = 1.55f;
 
-    /** 路面上会动/会撞的物件。z 为相对车辆的位置，负数在前方。 */
+    // 近战攻击
+    public static final float ATTACK_RANGE = 1.9f;
+    public static final float ATTACK_ARC = 0.64f; // cos(约 50°)
+
+    /** 世界里的物件。x/z 为世界坐标。 */
     public static class Item {
         public int type;
         public float x, z;
         public float phase;
         public float walk; // 丧尸会朝车辆/角色走
+        public int hp;     // 丧尸血量（近战需要多下），其余为 1
     }
 
     public final ArrayList<Item> items = new ArrayList<>();
@@ -48,6 +56,8 @@ public class GameEngine {
 
     public volatile int state = STATE_MENU;
     public volatile float carX;
+    public volatile float carZ;
+    public volatile float carYaw; // 度，0 = 朝 -z（前方）；左转增大
     public volatile float speed;
     public volatile float fuel = 60f;
     public volatile float health = HEALTH_MAX;
@@ -61,22 +71,27 @@ public class GameEngine {
     public volatile float messageT;
     public volatile float runTime;
 
-    // 步行角色状态
+    // 步行角色状态（世界坐标）
     public volatile boolean onFoot;
     public volatile float footX;
     public volatile float footZ;
     public volatile float footYaw;
     public volatile boolean nearCar;
 
-    // 驾驶输入由 HUD 触摸写入；下车后同一组按钮控制步行（左/右/前进/后退）
+    // 近战攻击状态
+    public volatile float attackT;       // >0 表示正在挥击（动画计时）
+    public volatile float attackCooldown;
+
+    // 驾驶输入由 HUD 触摸写入
     public volatile boolean inputLeft, inputRight, inputGas, inputBrake;
-    // 步行轮盘输入（-1..1 的连续方向向量），由 HUD 虚拟摇杆写入；长度即速度倍率
+    // 步行轮盘输入（-1..1 的连续方向向量），由 HUD 虚拟摇杆写入
     public volatile float walkAxisX;
     public volatile float walkAxisY;
 
     private volatile boolean startRequested;
     private volatile boolean menuRequested;
     private volatile boolean toggleVehicleRequested;
+    private volatile boolean attackRequested;
 
     private float nextWreckAt;
     private float nextZombieAt;
@@ -87,6 +102,7 @@ public class GameEngine {
     public void requestStart() { startRequested = true; }
     public void requestMenu() { menuRequested = true; }
     public void requestToggleVehicle() { toggleVehicleRequested = true; }
+    public void requestAttack() { attackRequested = true; }
 
     public boolean consumeStartRequest() {
         boolean b = startRequested;
@@ -100,9 +116,16 @@ public class GameEngine {
         return b;
     }
 
+    private float rad(float deg) { return (float) Math.toRadians(deg); }
+    /** 车辆前进方向（世界 x/z 单位向量）。 */
+    public float forwardX() { return -((float) Math.sin(rad(carYaw))); }
+    public float forwardZ() { return -((float) Math.cos(rad(carYaw))); }
+
     public void startNewRun() {
         state = STATE_PLAY;
         carX = 0f;
+        carZ = 0f;
+        carYaw = 0f;
         speed = 10f;
         fuel = 60f;
         health = HEALTH_MAX;
@@ -111,7 +134,7 @@ public class GameEngine {
         offRoad = false;
         hitFlash = 0f;
         overReason = "";
-        message = "出发！路边物资箱可以下车搜刮";
+        message = "出发！可掉头回去捡错过的物资";
         messageT = 3.0f;
         runTime = 0f;
         inputLeft = inputRight = inputGas = inputBrake = false;
@@ -121,7 +144,10 @@ public class GameEngine {
         footZ = 0f;
         footYaw = 0f;
         nearCar = false;
+        attackT = 0f;
+        attackCooldown = 0f;
         toggleVehicleRequested = false;
+        attackRequested = false;
         items.clear();
         // 开局在前方布置一小组可读的遭遇
         addItem(ITEM_WRECK, -1.9f, -62f);
@@ -151,8 +177,13 @@ public class GameEngine {
         footZ = 0f;
         footYaw = 0f;
         nearCar = false;
+        attackT = 0f;
+        attackCooldown = 0f;
         toggleVehicleRequested = false;
+        attackRequested = false;
         carX = 0f;
+        carZ = 0f;
+        carYaw = 0f;
         speed = 0f;
         fuel = 60f;
         health = HEALTH_MAX;
@@ -174,6 +205,7 @@ public class GameEngine {
         it.z = z;
         it.phase = rnd.nextFloat() * 6.28318f;
         it.walk = type == ITEM_ZOMBIE ? 1.2f + rnd.nextFloat() * 0.9f : 0f;
+        it.hp = type == ITEM_ZOMBIE ? 2 : 1;
         items.add(it);
         return it;
     }
@@ -188,14 +220,14 @@ public class GameEngine {
         return lanes[rnd.nextInt(lanes.length)];
     }
 
-    /** 物资箱放在路肩外侧，离车再近也要走几十米才够得着。 */
     private float cacheX() {
         float x = 5.7f + rnd.nextFloat() * 2.3f;
         return rnd.nextBoolean() ? x : -x;
     }
 
     private float aheadZ() {
-        return -205f - rnd.nextFloat() * 30f;
+        // 沿当前前进方向，在车前方 205~235 处生成
+        return carZ + forwardZ() * (205f + rnd.nextFloat() * 30f);
     }
 
     public void update(float dt) {
@@ -209,6 +241,13 @@ public class GameEngine {
         }
         runTime += dt;
 
+        if (attackT > 0f) attackT = Math.max(0f, attackT - dt);
+        if (attackCooldown > 0f) attackCooldown = Math.max(0f, attackCooldown - dt);
+        if (attackRequested) {
+            attackRequested = false;
+            if (onFoot && attackCooldown <= 0f) performAttack();
+        }
+
         if (hitFlash > 0f) hitFlash = Math.max(0f, hitFlash - dt);
         if (messageT > 0f) {
             messageT -= dt;
@@ -221,7 +260,6 @@ public class GameEngine {
         int d = (int) distance;
         if (d > bestDistance) bestDistance = d;
 
-        // 失败判定放在碰撞和物品更新之后
         if (health <= 0f) {
             finish(onFoot ? "在废土上倒下了" : "车辆在废土上报废了");
         } else if (fuel <= 0f) {
@@ -230,14 +268,21 @@ public class GameEngine {
     }
 
     private void updateDriving(float dt) {
-        // 车辆宽度在公路上时正常；冲出公路会明显掉速并吃底盘伤害
-        offRoad = Math.abs(carX) > ROAD_HALF - 0.35f;
+        // 转向：左转 yaw 增大，右转减小；速度越快转向越明显，车停也能原地掉头
         float steer = (inputRight ? 1f : 0f) - (inputLeft ? 1f : 0f);
-        float steerFactor = Math.min(1f, speed / 12f);
-        carX += steer * 8.8f * steerFactor * dt;
+        float speedFactor = Math.min(1f, (speed + 4f) / 12f);
+        carYaw += (-steer) * TURN_RATE * speedFactor * dt;
+        // 归一化 yaw 到 (-180, 180]
+        if (carYaw > 180f) carYaw -= 360f;
+        if (carYaw <= -180f) carYaw += 360f;
+
+        // 沿朝向前进
+        carX += forwardX() * speed * dt;
+        carZ += forwardZ() * speed * dt;
         if (carX > CAR_LIMIT) carX = CAR_LIMIT;
         if (carX < -CAR_LIMIT) carX = -CAR_LIMIT;
 
+        offRoad = Math.abs(carX) > ROAD_HALF - 0.35f;
         float maxSpeed = offRoad ? OFFROAD_SPEED : MAX_SPEED;
         if (fuel > 0f) {
             if (inputGas && !inputBrake) speed += 10.5f * dt;
@@ -246,7 +291,6 @@ public class GameEngine {
         } else {
             speed -= 8f * dt;
         }
-        // 空气/地面阻力；越小越能滑行
         speed -= speed * (offRoad ? 0.75f : 0.18f) * dt;
         if (speed > maxSpeed) speed -= (speed - maxSpeed) * 5f * dt;
         if (speed < 0f) speed = 0f;
@@ -263,15 +307,14 @@ public class GameEngine {
     }
 
     private boolean hitsCar(float x, float z) {
-        return Math.abs(x - carX) < 1.25f && Math.abs(z) < 2.35f;
+        return Math.abs(x - carX) < 1.25f && Math.abs(z - carZ) < 2.35f;
     }
 
     private void toggleVehicle() {
-        // 按钮只在 PLAY 时出现；这里再防一次非游戏状态
         if (state != STATE_PLAY) return;
         if (onFoot) {
             float cdx = footX - carX;
-            boolean close = Math.sqrt(cdx * cdx + footZ * footZ) <= ENTER_RADIUS;
+            boolean close = Math.sqrt(cdx * cdx + (footZ - carZ) * (footZ - carZ)) <= ENTER_RADIUS;
             nearCar = close;
             if (!close) {
                 setMessage("先回到车旁才能上车", 1.6f);
@@ -289,15 +332,15 @@ public class GameEngine {
             speed = 0f;
             offRoad = false;
             onFoot = true;
-            // 从靠公路一侧下车
+            // 从靠公路一侧下车，面朝车头方向
             float side = carX > 3.5f ? -1f : 1f;
             footX = clamp(carX + side * 1.85f, -FOOT_LIMIT_X, FOOT_LIMIT_X);
-            footZ = 0.15f;
-            footYaw = 0f;
+            footZ = carZ + 0.15f;
+            footYaw = carYaw;
             nearCar = true;
             inputLeft = inputRight = inputGas = inputBrake = false;
             walkAxisX = walkAxisY = 0f;
-            setMessage("已下车：靠近物资自动拾取，回车站旁点「上车」", 3.0f);
+            setMessage("已下车：拖动轮盘移动，按「攻击」打丧尸", 3.0f);
         }
     }
 
@@ -327,16 +370,44 @@ public class GameEngine {
                 else if (!hitsCar(footX, nz)) nx = footX;
                 else { nx = footX; nz = footZ; }
             }
-            if (nx > FOOT_LIMIT_X) nx = FOOT_LIMIT_X;
-            if (nx < -FOOT_LIMIT_X) nx = -FOOT_LIMIT_X;
-            if (nz > FOOT_MAX_Z) nz = FOOT_MAX_Z;
-            if (nz < FOOT_MIN_Z) nz = FOOT_MIN_Z;
+            if (nx > carX + FOOT_LIMIT_X) nx = carX + FOOT_LIMIT_X;
+            if (nx < carX - FOOT_LIMIT_X) nx = carX - FOOT_LIMIT_X;
+            if (nz > carZ + FOOT_BEHIND) nz = carZ + FOOT_BEHIND;
+            if (nz < carZ - FOOT_AHEAD) nz = carZ - FOOT_AHEAD;
             footX = nx;
             footZ = nz;
         }
         float cdx = footX - carX;
-        nearCar = Math.sqrt(cdx * cdx + footZ * footZ) <= ENTER_RADIUS;
+        nearCar = Math.sqrt(cdx * cdx + (footZ - carZ) * (footZ - carZ)) <= ENTER_RADIUS;
         updateItemsOnFoot(dt);
+    }
+
+    private void performAttack() {
+        attackT = 0.28f;
+        attackCooldown = 0.42f;
+        float fx = -((float) Math.sin(rad(footYaw)));
+        float fz = -((float) Math.cos(rad(footYaw)));
+        for (int i = items.size() - 1; i >= 0; i--) {
+            Item it = items.get(i);
+            if (it.type != ITEM_ZOMBIE) continue;
+            float dx = it.x - footX;
+            float dz = it.z - footZ;
+            float dist = (float) Math.sqrt(dx * dx + dz * dz);
+            if (dist < ATTACK_RANGE && dist > 0.001f) {
+                float dot = (dx * fx + dz * fz) / dist;
+                if (dot > ATTACK_ARC) {
+                    it.hp--;
+                    if (it.hp <= 0) {
+                        kills++;
+                        items.remove(i);
+                        hitFlash = Math.max(hitFlash, 0.15f);
+                        setMessage("击杀一只丧尸", 1.2f);
+                    } else {
+                        setMessage("丧尸被你击退了", 0.8f);
+                    }
+                }
+            }
+        }
     }
 
     private void updateItemsOnFoot(float dt) {
@@ -364,7 +435,7 @@ public class GameEngine {
                     health -= dt * 15f;
                     if (health < 0f) health = 0f;
                     hitFlash = Math.max(hitFlash, 0.22f);
-                    setMessage("丧尸在撕咬你！快回车上", 0.8f);
+                    setMessage("丧尸在撕咬你！快反击", 0.8f);
                 }
             } else if (it.type == ITEM_FUEL || it.type == ITEM_REPAIR || it.type == ITEM_CACHE) {
                 float dx = footX - it.x;
@@ -418,12 +489,10 @@ public class GameEngine {
         for (int i = items.size() - 1; i >= 0; i--) {
             Item it = items.get(i);
             it.phase += dt;
-            // 车辆相对向前，物件 z 往 + 方向流；丧尸会额外朝车走
-            float vz = speed + (it.type == ITEM_ZOMBIE ? it.walk : 0f);
-            it.z += vz * dt;
-            // 车辆碰撞盒（车头 -2.2 到车尾 2.1，半宽约 1.0）；物资箱只能步行搜
-            boolean overlap = it.type != ITEM_CACHE && it.z > -2.35f && it.z < 2.25f
-                    && Math.abs(it.x - carX) < 1.42f;
+            // 车与物件的世界距离碰撞盒
+            boolean overlap = it.type != ITEM_CACHE
+                    && Math.abs(it.x - carX) < 1.42f
+                    && Math.abs(it.z - carZ) < 2.25f;
             if (overlap) {
                 switch (it.type) {
                     case ITEM_FUEL:
@@ -452,11 +521,11 @@ public class GameEngine {
                         items.remove(i);
                         continue;
                     default:
-                        // 物资箱不参与车辆碰撞
                         break;
                 }
             }
-            if (it.z > 7.5f) items.remove(i);
+            // 离车太远（前后都算）就回收，掉头回来捡时不会误删
+            if (Math.abs(it.z - carZ) > 300f) items.remove(i);
         }
     }
 

@@ -25,17 +25,37 @@ public class DoomEngineSmokeTest {
         check(g.speed > 10f, "gas should accelerate: " + g.speed);
         check(g.fuel < startFuel, "fuel should drain");
 
-        // 转向
-        float x0 = g.carX;
-        g.inputRight = true;
-        for (int i = 0; i < 60; i++) g.update(1f / 60f);
-        g.inputRight = false;
-        check(g.carX > x0, "right steering increases x");
-        float x1 = g.carX;
+        // 前进方向为 -z
+        check(g.carZ < 0f, "car moves forward in negative z: " + g.carZ);
+
+        // 转向改变朝向：左转 yaw 增大，右转 yaw 减小
+        float yaw0 = g.carYaw;
         g.inputLeft = true;
-        for (int i = 0; i < 60; i++) g.update(1f / 60f);
+        for (int i = 0; i < 30; i++) g.update(1f / 60f);
         g.inputLeft = false;
-        check(g.carX < x1, "left steering decreases x");
+        check(g.carYaw > yaw0, "left steering increases yaw");
+        float yaw1 = g.carYaw;
+        g.inputRight = true;
+        for (int i = 0; i < 30; i++) g.update(1f / 60f);
+        g.inputRight = false;
+        check(g.carYaw < yaw1, "right steering decreases yaw");
+
+        // 掉头：持续左转，车头转到朝 +z 后反向行驶
+        GameEngine u = new GameEngine();
+        u.startNewRun();
+        u.items.clear();
+        u.inputGas = true;
+        for (int i = 0; i < 120; i++) u.update(1f / 60f);
+        u.inputGas = false;
+        u.inputLeft = true;
+        for (int i = 0; i < 90; i++) u.update(1f / 60f);
+        u.inputLeft = false;
+        check(u.carYaw > 120f, "car turned around: yaw=" + u.carYaw);
+        float zBefore = u.carZ;
+        u.inputGas = true;
+        for (int i = 0; i < 60; i++) u.update(1f / 60f);
+        u.inputGas = false;
+        check(u.carZ > zBefore, "car drives backward after U-turn");
 
         // 燃油补给
         GameEngine f = new GameEngine();
@@ -231,6 +251,28 @@ public class DoomEngineSmokeTest {
         bite.items.add(biter);
         bite.update(1f / 30f);
         check(bite.health < 90f, "on-foot zombie attacks: " + bite.health);
+
+        // 近战挥击攻击丧尸：两下打死并计入击杀
+        GameEngine atk = new GameEngine();
+        atk.startNewRun();
+        atk.requestToggleVehicle();
+        atk.update(1f / 60f);
+        atk.items.clear();
+        GameEngine.Item target = new GameEngine.Item();
+        target.type = GameEngine.ITEM_ZOMBIE;
+        target.hp = 2;
+        target.x = atk.footX;
+        target.z = atk.footZ - 1.6f;
+        atk.items.add(target);
+        atk.requestAttack();
+        atk.update(1f / 60f);
+        check(target.hp == 1, "first melee hit: hp=" + target.hp);
+        for (int i = 0; i < 30; i++) atk.update(1f / 60f);
+        target.z = atk.footZ - 1.6f;
+        atk.requestAttack();
+        atk.update(1f / 60f);
+        check(atk.items.isEmpty(), "zombie killed after two hits");
+        check(atk.kills == 1, "melee kill counted");
 
         // 耐久归零结束
         GameEngine d = new GameEngine();

@@ -168,24 +168,28 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
         float camX, camY, camZ, lookX, lookY, lookZ, fov;
         if (engine.onFoot) {
-            // 步行：第三人称跟在角色身后 7.4 米；角色走远时车会留在身后
+            // 步行：镜头跟在角色身后 7.4 米，跟随角色朝向（转身时镜头转到身后）
             float fx = engine.footX;
             float fz = engine.footZ;
-            camX = fx * 0.88f;
+            float fwx = -((float) Math.sin(Math.toRadians(engine.footYaw)));
+            float fwz = -((float) Math.cos(Math.toRadians(engine.footYaw)));
+            camX = fx - fwx * 7.4f;
             camY = 3.6f;
-            camZ = fz + 7.4f;
-            lookX = fx * 0.94f;
+            camZ = fz - fwz * 7.4f;
+            lookX = fx + fwx * 4.4f;
             lookY = 1.15f;
-            lookZ = fz - 4.4f;
+            lookZ = fz + fwz * 4.4f;
             fov = 60f;
         } else {
-            float carX = engine.carX;
-            camX = carX * 0.58f;
+            // 驾驶：镜头在车尾后 9.8 米，跟随车头朝向（掉头时镜头转到车后）
+            float fwx = engine.forwardX();
+            float fwz = engine.forwardZ();
+            camX = engine.carX - fwx * 9.8f;
             camY = 4.9f;
-            camZ = 9.8f;
-            lookX = carX * 0.72f;
+            camZ = engine.carZ - fwz * 9.8f;
+            lookX = engine.carX + fwx * 7.5f;
             lookY = 1.45f;
-            lookZ = -7.5f;
+            lookZ = engine.carZ + fwz * 7.5f;
             fov = 57f + Math.min(32f, engine.speed) * 0.20f;
         }
         Matrix.setLookAtM(view, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
@@ -353,30 +357,33 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     // 场景
     // ---------------------------------------------------------------
     private void drawGroundAndRoad() {
+        float c = engine.carZ;
+        float roadLen = 500f;
         // 大片沙地
-        part(null, 0f, -0.28f, -110f, 260f, 0.5f, 300f, 0xFF896542, 0, 0, 0, false);
+        part(null, 0f, -0.28f, c, 280f, 0.5f, roadLen, 0xFF896542, 0, 0, 0, false);
         for (int i = 0; i < 4; i++) {
             float sx = 48f + i * 30f;
-            float z = -52f - i * 44f;
+            float z = c - 52f - i * 44f;
             part(null, sx, 0.01f, z, 27f, 0.22f, 36f, i % 2 == 0 ? 0xFF96714B : 0xFF7C5B3C,
                     0, 0, 0, false);
             part(null, -sx, 0.01f, z, 27f, 0.22f, 36f, i % 2 == 0 ? 0xFF8E6943 : 0xFF775537,
                     0, 0, 0, false);
         }
         // 公路
-        part(null, 0f, -0.02f, -105f, GameEngine.ROAD_HALF * 2f, 0.10f, 280f, 0xFF393733, 0, 0, 0, false);
+        part(null, 0f, -0.02f, c, GameEngine.ROAD_HALF * 2f, 0.10f, roadLen, 0xFF393733, 0, 0, 0, false);
         // 路肩
-        part(null, -(GameEngine.ROAD_HALF + 0.22f), -0.01f, -105f, 0.28f, 0.13f, 280f, 0xFFB29662, 0, 0, 0, false);
-        part(null, (GameEngine.ROAD_HALF + 0.22f), -0.01f, -105f, 0.28f, 0.13f, 280f, 0xFFB29662, 0, 0, 0, false);
+        part(null, -(GameEngine.ROAD_HALF + 0.22f), -0.01f, c, 0.28f, 0.13f, roadLen, 0xFFB29662, 0, 0, 0, false);
+        part(null, (GameEngine.ROAD_HALF + 0.22f), -0.01f, c, 0.28f, 0.13f, roadLen, 0xFFB29662, 0, 0, 0, false);
         // 公路上两条褪色边线
-        part(null, -3.65f, 0.035f, -105f, 0.12f, 0.02f, 280f, 0xFFB59A5D, 0, 0, 0, false);
-        part(null, 3.65f, 0.035f, -105f, 0.12f, 0.02f, 280f, 0xFFB59A5D, 0, 0, 0, false);
+        part(null, -3.65f, 0.035f, c, 0.12f, 0.02f, roadLen, 0xFFB59A5D, 0, 0, 0, false);
+        part(null, 3.65f, 0.035f, c, 0.12f, 0.02f, roadLen, 0xFFB59A5D, 0, 0, 0, false);
 
-        // 中间虚线随里程滚动
-        float phase = engine.distance % 13f;
-        for (int i = 0; i < 22; i++) {
-            float z = phase - i * 13f;
-            if (z < -242f || z > 16f) continue;
+        // 中间虚线：按世界 z 平铺，车开动/掉头时都跟随
+        float seg = 13f;
+        float phase = ((c % seg) + seg) % seg;
+        int base = (int) Math.floor(c / seg);
+        for (int i = -18; i < 18; i++) {
+            float z = (base + i) * seg + phase;
             part(null, 0f, 0.04f, z, 0.16f, 0.02f, 4.6f, 0xFFD0AD62, 0, 0, 0, false);
         }
     }
@@ -389,22 +396,26 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private void drawRoadsideProps() {
+        float c = engine.carZ;
         float seg = 24f;
-        float phase = engine.distance % seg;
-        int base = (int) (engine.distance / seg);
-        for (int i = 0; i < 11; i++) {
+        float phase = ((c % seg) + seg) % seg;
+        int base = (int) Math.floor(c / seg);
+        for (int i = -9; i < 9; i++) {
             int n = base + i;
-            float z = phase - i * seg;
-            if (z < -232f || z > 18f) continue;
+            float z = n * seg + phase;
+            if (Math.abs(z - c) > 235f) continue;
             drawSide(n, z, -1);
             drawSide(n, z, 1);
         }
 
         // 远处的地平线剪影：大块废墟，略微带雾
-        for (int i = 0; i < 6; i++) {
-            int n = base + i;
-            float z = phase - i * 55f - 50f;
-            if (z < -240f || z > -20f) continue;
+        float seg2 = 55f;
+        float phase2 = ((c % seg2) + seg2) % seg2;
+        int base2 = (int) Math.floor(c / seg2);
+        for (int i = -4; i < 4; i++) {
+            int n = base2 + i;
+            float z = n * seg2 + phase2 - 50f;
+            if (Math.abs(z - c) > 240f) continue;
             float side = (i % 2 == 0) ? -1f : 1f;
             float h = 7f + hash(n, 99) * 13f;
             float x = side * (23f + hash(n, 98) * 20f);
@@ -467,9 +478,10 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private void drawWorldItems() {
+        float focusZ = engine.onFoot ? engine.footZ : engine.carZ;
         for (int i = 0; i < engine.items.size(); i++) {
             GameEngine.Item it = engine.items.get(i);
-            if (it.z < -242f || it.z > 10f) continue;
+            if (Math.abs(it.z - focusZ) > 245f) continue;
             float bob = (float) Math.sin(sceneTime * 3.2f + it.phase) * 0.10f;
             if (it.type == GameEngine.ITEM_FUEL) {
                 part(null, it.x, 0.72f + bob, it.z, 0.55f, 0.80f, 0.38f, 0xFFB8442A, 0, 0, 0, false);
@@ -531,6 +543,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
         float legFwd = stride * 0.22f;
         float armFwd = -legFwd * 0.78f;
+        // 挥击时右臂向前甩出
+        float rightArmFwd = -armFwd;
+        if (engine.attackT > 0f) {
+            float t = 1f - engine.attackT / 0.28f;
+            rightArmFwd = -0.30f + (float) Math.sin(t * Math.PI) * 0.55f;
+        }
         // 腿 + 靴（前后摆动）
         part(parent, -0.18f, 0.50f, legFwd, 0.24f, 0.90f, 0.28f, pants, 0, 0, 0, false);
         part(parent, -0.18f, 0.09f, legFwd - 0.06f, 0.27f, 0.17f, 0.38f, dark, 0, 0, 0, false);
@@ -545,9 +563,9 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(parent, 0.23f, 1.28f, 0.29f, 0.08f, 0.64f, 0.34f, 0xFF2B2118, 0, 0, 0, false);
         // 手臂 + 手（与腿反向摆动）
         part(parent, -0.43f, 1.27f, armFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
-        part(parent, 0.43f, 1.27f, -armFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
+        part(parent, 0.43f, 1.27f, rightArmFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
         part(parent, -0.43f, 0.93f, armFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
-        part(parent, 0.43f, 0.93f, -armFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
+        part(parent, 0.43f, 0.93f, rightArmFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
         // 围脖、头、橙色毛线帽
         part(parent, 0f, 1.62f, 0f, 0.38f, 0.10f, 0.32f, 0xFFD6C3A4, 0, 0, 0, false);
         part(parent, 0f, 1.80f, 0f, 0.38f, 0.34f, 0.36f, skin, 0, 0, 0, false);
@@ -575,11 +593,10 @@ public class GameRenderer implements GLSurfaceView.Renderer {
                 : (engine.inputRight ? 1f : 0f) - (engine.inputLeft ? 1f : 0f);
         float move = Math.min(1f, sp / 24f);
         float bounce = (float) Math.sin(sceneTime * 12f) * 0.025f * Math.min(1f, sp / 12f);
-        float yaw = -steer * 8.5f * move;
         float roll = steer * 2.2f * move;
         Matrix.setIdentityM(parent, 0);
-        Matrix.translateM(parent, 0, carX, bounce, 0f);
-        Matrix.rotateM(parent, 0, yaw, 0f, 1f, 0f);
+        Matrix.translateM(parent, 0, carX, bounce, engine.carZ);
+        Matrix.rotateM(parent, 0, engine.carYaw, 0f, 1f, 0f);
         Matrix.rotateM(parent, 0, roll, 0f, 0f, 1f);
 
         // 车轴/底盘
