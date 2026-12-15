@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.3.0";
+    private String versionName = "0.3.1";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -59,6 +59,8 @@ public class HudView extends View {
 
     private int leftPointer = -1, rightPointer = -1, gasPointer = -1, brakePointer = -1;
     private int joyPointerId = -1;
+    private int cameraPointerId = -1;
+    private float lastCamScreenX;
 
     public HudView(Context context, GameEngine engine) {
         super(context);
@@ -67,9 +69,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.3.0";
+            if (versionName == null) versionName = "0.3.1";
         } catch (Exception ignored) {
-            versionName = "0.3.0";
+            versionName = "0.3.1";
         }
         setFocusable(true);
         setClickable(true);
@@ -230,7 +232,7 @@ public class HudView extends View {
         }
         if (engine.onFoot) {
             drawCarCompass(c);
-            drawText(c, "拖动轮盘移动 · 靠近物资自动拾取 · 回车站旁「上车」",
+            drawText(c, "拖动轮盘移动 · 手指滑动转视角 · 靠近物资自动拾取 · 攻击键打丧尸",
                     w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
         } else if (engine.runTime < 8f) {
             drawText(c, "油门前进 · 左右转向可掉头 · 路边物资箱可下车搜",
@@ -490,6 +492,7 @@ public class HudView extends View {
         engine.walkAxisX = engine.walkAxisY = 0f;
         leftPointer = rightPointer = gasPointer = brakePointer = -1;
         joyPointerId = -1;
+        cameraPointerId = -1;
         joyKnobX = joyBaseX;
         joyKnobY = joyBaseY;
     }
@@ -589,6 +592,11 @@ public class HudView extends View {
                 updateJoystick(x, y);
                 return true;
             }
+            if (engine.onFoot && cameraPointerId < 0) {
+                cameraPointerId = e.getPointerId(idx);
+                lastCamScreenX = x;
+                return true;
+            }
             pressButton(e.getPointerId(idx), x, y);
             return true;
         }
@@ -596,6 +604,17 @@ public class HudView extends View {
             if (engine.onFoot && joyPointerId >= 0) {
                 int pi = e.findPointerIndex(joyPointerId);
                 if (pi >= 0) updateJoystick(e.getX(pi), e.getY(pi));
+            }
+            if (engine.onFoot && cameraPointerId >= 0) {
+                int pi = e.findPointerIndex(cameraPointerId);
+                if (pi >= 0) {
+                    float curX = e.getX(pi);
+                    float dx = curX - lastCamScreenX;
+                    lastCamScreenX = curX;
+                    engine.camYaw -= dx / density * 0.35f; // 手指右滑，镜头右转
+                    if (engine.camYaw > 180f) engine.camYaw -= 360f;
+                    if (engine.camYaw <= -180f) engine.camYaw += 360f;
+                }
             }
             return true;
         }
@@ -606,6 +625,10 @@ public class HudView extends View {
                 engine.walkAxisX = engine.walkAxisY = 0f;
                 joyKnobX = joyBaseX;
                 joyKnobY = joyBaseY;
+                return true;
+            }
+            if (pid == cameraPointerId) {
+                cameraPointerId = -1;
                 return true;
             }
             releaseButton(pid);

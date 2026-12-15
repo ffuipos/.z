@@ -21,7 +21,7 @@ public class GameEngine {
     public static final int ITEM_CACHE = 4;
 
     public static final float ROAD_HALF = 4.5f;
-    public static final float CAR_LIMIT = 8.0f;
+    public static final float CAR_LIMIT = 25.0f;
     public static final float MAX_SPEED = 33f;
     public static final float OFFROAD_SPEED = 18f;
     public static final float FUEL_MAX = 100f;
@@ -32,9 +32,7 @@ public class GameEngine {
 
     // 下车步行
     public static final float WALK_SPEED = 4.6f;
-    public static final float FOOT_AHEAD = 26f;   // 车前方步行距离
-    public static final float FOOT_BEHIND = 6f;   // 车后方步行距离
-    public static final float FOOT_LIMIT_X = 10f;
+    public static final float FOOT_RADIUS = 60f;   // 角色以车为圆心的活动半径（去掉不对称空气墙）
     public static final float ENTER_RADIUS = 3.4f;
     public static final float PICKUP_RADIUS = 1.55f;
 
@@ -58,6 +56,7 @@ public class GameEngine {
     public volatile float carX;
     public volatile float carZ;
     public volatile float carYaw; // 度，0 = 朝 -z（前方）；左转增大
+    public volatile float camYaw; // 步行镜头朝向（度），手指滑动旋转
     public volatile float speed;
     public volatile float fuel = 60f;
     public volatile float health = HEALTH_MAX;
@@ -126,6 +125,7 @@ public class GameEngine {
         carX = 0f;
         carZ = 0f;
         carYaw = 0f;
+        camYaw = 0f;
         speed = 10f;
         fuel = 60f;
         health = HEALTH_MAX;
@@ -184,6 +184,7 @@ public class GameEngine {
         carX = 0f;
         carZ = 0f;
         carYaw = 0f;
+        camYaw = 0f;
         speed = 0f;
         fuel = 60f;
         health = HEALTH_MAX;
@@ -334,9 +335,10 @@ public class GameEngine {
             onFoot = true;
             // 从靠公路一侧下车，面朝车头方向
             float side = carX > 3.5f ? -1f : 1f;
-            footX = clamp(carX + side * 1.85f, -FOOT_LIMIT_X, FOOT_LIMIT_X);
+            footX = clamp(carX + side * 1.85f, -(CAR_LIMIT + 2f), CAR_LIMIT + 2f);
             footZ = carZ + 0.15f;
             footYaw = carYaw;
+            camYaw = carYaw;
             nearCar = true;
             inputLeft = inputRight = inputGas = inputBrake = false;
             walkAxisX = walkAxisY = 0f;
@@ -361,19 +363,27 @@ public class GameEngine {
             }
         }
         if (mx != 0f || mz != 0f) {
-            footYaw = (float) Math.toDegrees(Math.atan2(-mx, -mz));
-            float nx = footX + mx * WALK_SPEED * dt;
-            float nz = footZ + mz * WALK_SPEED * dt;
+            // 把"相对镜头"的移动方向转到世界坐标（镜头朝向由手指滑动控制）
+            double a = Math.toRadians(camYaw);
+            float worldMx = (float) (mx * Math.cos(a) + mz * Math.sin(a));
+            float worldMz = (float) (-mx * Math.sin(a) + mz * Math.cos(a));
+            footYaw = (float) Math.toDegrees(Math.atan2(-worldMx, -worldMz));
+            float nx = footX + worldMx * WALK_SPEED * dt;
+            float nz = footZ + worldMz * WALK_SPEED * dt;
             // 车辆是一个不能穿过去的盒子；对角线时允许擦着边绕过
             if (hitsCar(nx, nz)) {
                 if (!hitsCar(nx, footZ)) nz = footZ;
                 else if (!hitsCar(footX, nz)) nx = footX;
                 else { nx = footX; nz = footZ; }
             }
-            if (nx > carX + FOOT_LIMIT_X) nx = carX + FOOT_LIMIT_X;
-            if (nx < carX - FOOT_LIMIT_X) nx = carX - FOOT_LIMIT_X;
-            if (nz > carZ + FOOT_BEHIND) nz = carZ + FOOT_BEHIND;
-            if (nz < carZ - FOOT_AHEAD) nz = carZ - FOOT_AHEAD;
+            // 圆形活动范围：以车为圆心，超出则拉回边界（不再有前后不对称的空气墙）
+            float cdx = nx - carX;
+            float cdz = nz - carZ;
+            float cd = (float) Math.sqrt(cdx * cdx + cdz * cdz);
+            if (cd > FOOT_RADIUS) {
+                nx = carX + cdx / cd * FOOT_RADIUS;
+                nz = carZ + cdz / cd * FOOT_RADIUS;
+            }
             footX = nx;
             footZ = nz;
         }

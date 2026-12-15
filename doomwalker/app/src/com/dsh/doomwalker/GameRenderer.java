@@ -168,17 +168,18 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
         float camX, camY, camZ, lookX, lookY, lookZ, fov;
         if (engine.onFoot) {
-            // 步行：镜头跟在角色身后 7.4 米，跟随角色朝向（转身时镜头转到身后）
+            // 步行：镜头绕角色旋转，朝向由手指滑动（camYaw）控制
             float fx = engine.footX;
             float fz = engine.footZ;
-            float fwx = -((float) Math.sin(Math.toRadians(engine.footYaw)));
-            float fwz = -((float) Math.cos(Math.toRadians(engine.footYaw)));
-            camX = fx - fwx * 7.4f;
+            float a = (float) Math.toRadians(engine.camYaw);
+            float sinA = (float) Math.sin(a);
+            float cosA = (float) Math.cos(a);
+            camX = fx + sinA * 7.4f;
             camY = 3.6f;
-            camZ = fz - fwz * 7.4f;
-            lookX = fx + fwx * 4.4f;
+            camZ = fz + cosA * 7.4f;
+            lookX = fx - sinA * 4.4f;
             lookY = 1.15f;
-            lookZ = fz + fwz * 4.4f;
+            lookZ = fz - cosA * 4.4f;
             fov = 60f;
         } else {
             // 驾驶：镜头在车尾后 9.8 米，跟随车头朝向（掉头时镜头转到车后）

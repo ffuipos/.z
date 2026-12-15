@@ -274,6 +274,31 @@ public class DoomEngineSmokeTest {
         check(atk.items.isEmpty(), "zombie killed after two hits");
         check(atk.kills == 1, "melee kill counted");
 
+        // 镜头旋转：camYaw=90 时，轮盘"前进"应朝世界 -x（左）
+        GameEngine cam = new GameEngine();
+        cam.startNewRun();
+        cam.requestToggleVehicle();
+        cam.update(1f / 60f);
+        cam.camYaw = 90f;
+        float camX0 = cam.footX;
+        cam.walkAxisY = 1f;
+        for (int i = 0; i < 15; i++) cam.update(1f / 60f);
+        cam.walkAxisY = 0f;
+        check(cam.footX < camX0, "camYaw 90 makes forward go -x: " + cam.footX);
+
+        // 圆形活动范围：角色最多离车约 60 米，不会撞到"空气墙"
+        GameEngine range = new GameEngine();
+        range.startNewRun();
+        range.requestToggleVehicle();
+        range.update(1f / 60f);
+        range.walkAxisY = 1f;
+        for (int i = 0; i < 60 * 20; i++) range.update(1f / 60f);
+        range.walkAxisY = 0f;
+        float cdx = range.footX - range.carX;
+        float cdz = range.footZ - range.carZ;
+        float rdist = (float) Math.sqrt(cdx * cdx + cdz * cdz);
+        check(rdist <= 61f, "foot stays within 60m radius: " + rdist);
+
         // 耐久归零结束
         GameEngine d = new GameEngine();
         d.startNewRun();
