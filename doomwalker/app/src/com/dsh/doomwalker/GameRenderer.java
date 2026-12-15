@@ -103,6 +103,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private long lastNanos;
     private float sceneTime;
     private float carPitch; // 平滑的车身俯仰角（加速抬头/刹车点头）
+    private float camSmoothX, camSmoothY, camSmoothZ; // 弹性跟随的镜头位置
+    private boolean camInited;
 
     public GameRenderer(GameEngine engine) {
         this.engine = engine;
@@ -178,7 +180,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         drawSky();
 
-        float camX, camY, camZ, lookX, lookY, lookZ, fov;
+        float targetCamX, targetCamY, targetCamZ, lookX, lookY, lookZ, fov;
         if (engine.onFoot) {
             // 步行：镜头绕角色旋转，朝向由手指滑动（camYaw）控制
             float fx = engine.footX;
@@ -186,25 +188,44 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             float a = (float) Math.toRadians(engine.camYaw);
             float sinA = (float) Math.sin(a);
             float cosA = (float) Math.cos(a);
-            camX = fx + sinA * 7.4f;
-            camY = 3.6f;
-            camZ = fz + cosA * 7.4f;
+            targetCamX = fx + sinA * 7.4f;
+            targetCamY = 3.6f;
+            targetCamZ = fz + cosA * 7.4f;
             lookX = fx - sinA * 4.4f;
             lookY = 1.15f;
             lookZ = fz - cosA * 4.4f;
             fov = 60f;
         } else {
-            // 驾驶：镜头在车尾后 9.8 米，跟随车头朝向（掉头时镜头转到车后）
+            // 驾驶：镜头在车尾后，随速度拉远、略升高并带颠簸；掉头时转到车后
             float fwx = engine.forwardX();
             float fwz = engine.forwardZ();
-            camX = engine.carX - fwx * 9.8f;
-            camY = 4.9f;
-            camZ = engine.carZ - fwz * 9.8f;
+            float speedNorm = Math.min(1f, engine.speed / 33f);
+            float dist = 9.8f + engine.speed * 0.06f;
+            float camShake = (float) Math.sin(sceneTime * 16f) * 0.05f * speedNorm;
+            targetCamX = engine.carX - fwx * dist;
+            targetCamY = 4.9f + engine.speed * 0.015f + camShake;
+            targetCamZ = engine.carZ - fwz * dist;
             lookX = engine.carX + fwx * 7.5f;
             lookY = 1.45f;
             lookZ = engine.carZ + fwz * 7.5f;
-            fov = 57f + Math.min(32f, engine.speed) * 0.20f;
+            fov = 57f + Math.min(34f, engine.speed) * 0.22f;
         }
+
+        // 镜头弹性跟随：平滑逼近目标，加速/减速/掉头时产生速度与运动感，打破"画面平移"
+        if (!camInited) {
+            camSmoothX = targetCamX;
+            camSmoothY = targetCamY;
+            camSmoothZ = targetCamZ;
+            camInited = true;
+        } else {
+            float lag = 1f - (float) Math.exp(-dt * 5.5f);
+            camSmoothX += (targetCamX - camSmoothX) * lag;
+            camSmoothY += (targetCamY - camSmoothY) * lag;
+            camSmoothZ += (targetCamZ - camSmoothZ) * lag;
+        }
+        float camX = camSmoothX;
+        float camY = camSmoothY;
+        float camZ = camSmoothZ;
         Matrix.setLookAtM(view, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
         Matrix.perspectiveM(proj, 0, fov, aspect, 0.5f, 260f);
         Matrix.multiplyMM(vp, 0, proj, 0, view, 0);
