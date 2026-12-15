@@ -3,3 +3,6 @@ android/keystore.jks
 *.apk
 *.idsig
 .DS_Store
+
+doomwalker/build/
+doomwalker/keystore.jks

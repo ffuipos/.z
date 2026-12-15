@@ -1,0 +1,457 @@
+package com.dsh.doomwalker;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.MotionEvent;
+import android.view.View;
+
+/**
+ * 透明 HUD 覆盖层：仪表、按钮、开始/结束面板。3D 场景由下面的 GLSurfaceView 绘制。
+ */
+public class HudView extends View {
+
+    private static final String PREFS = "doom_walker";
+    private static final String KEY_BEST = "best_distance";
+
+    private static final int C_TEXT = 0xFFFFF2DD;
+    private static final int C_DIM = 0xFFD4BFA0;
+    private static final int C_FAINT = 0xFF9C8A72;
+    private static final int C_AMBER = 0xFFFFB45C;
+    private static final int C_RED = 0xFFFF6B5B;
+    private static final int C_GREEN = 0xFF9CE287;
+    private static final int C_PANEL = 0xCC16110E;
+    private static final int C_BORDER = 0x66FFC07A;
+
+    private final GameEngine engine;
+    private final SharedPreferences prefs;
+    private float density;
+    private float w, h;
+    private int lastState = -1;
+    private String versionName = "0.1";
+
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final Typeface regular = Typeface.create("sans-serif", Typeface.NORMAL);
+    private final Typeface bold = Typeface.create("sans-serif", Typeface.BOLD);
+    private final Typeface condensed = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+
+    private float steerR, steerY, leftX, rightX;
+    private float gasR, gasX, gasY;
+    private float brakeR, brakeX, brakeY;
+
+    private final RectF menuPanel = new RectF();
+    private final RectF overPanel = new RectF();
+    private final RectF startBtn = new RectF();
+    private final RectF retryBtn = new RectF();
+    private final RectF menuBtn = new RectF();
+    private final RectF tmp = new RectF();
+
+    private int leftPointer = -1, rightPointer = -1, gasPointer = -1, brakePointer = -1;
+
+    public HudView(Context context, GameEngine engine) {
+        super(context);
+        this.engine = engine;
+        this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        density = getResources().getDisplayMetrics().density;
+        try {
+            versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+            if (versionName == null) versionName = "0.1";
+        } catch (Exception ignored) {
+            versionName = "0.1";
+        }
+        setFocusable(true);
+        setClickable(true);
+        setBackgroundColor(Color.TRANSPARENT);
+        lastState = engine.state;
+    }
+
+    private float dp(float v) { return v * density; }
+
+    private void ensureLayout() {
+        int vw = getWidth(), vh = getHeight();
+        if (vw <= 0 || vh <= 0) return;
+        if ((float) vw == w && (float) vh == h) return;
+        w = vw; h = vh;
+
+        steerR = dp(35f);
+        steerY = h - dp(64f);
+        leftX = dp(56f);
+        rightX = dp(136f);
+        gasR = dp(42f);
+        gasX = w - dp(70f);
+        gasY = h - dp(68f);
+        brakeR = dp(29f);
+        brakeX = w - dp(152f);
+        brakeY = h - dp(63f);
+
+        float mw = Math.min(dp(520f), w - dp(32f));
+        float mh = Math.min(dp(300f), h - dp(24f));
+        menuPanel.set((w - mw) / 2f, (h - mh) / 2f, (w + mw) / 2f, (h + mh) / 2f);
+        float bw = Math.min(dp(246f), mw - dp(60f));
+        startBtn.set(w / 2f - bw / 2f, menuPanel.bottom - dp(82f),
+                w / 2f + bw / 2f, menuPanel.bottom - dp(34f));
+
+        float oh = Math.min(dp(300f), h - dp(24f));
+        overPanel.set((w - mw) / 2f, (h - oh) / 2f, (w + mw) / 2f, (h + oh) / 2f);
+        float bw2 = Math.min(dp(190f), (mw - dp(64f)) / 2f);
+        float by = overPanel.bottom - dp(82f);
+        retryBtn.set(w / 2f - bw2 - dp(6f), by, w / 2f - dp(6f), by + dp(44f));
+        menuBtn.set(w / 2f + dp(6f), by, w / 2f + dp(6f) + bw2, by + dp(44f));
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        ensureLayout();
+        if (w <= 0f || h <= 0f) return;
+
+        int state = engine.state;
+        if (state != lastState) {
+            if (state == GameEngine.STATE_OVER) {
+                prefs.edit().putInt(KEY_BEST, engine.bestDistance).apply();
+            }
+            // 进入 PLAY 时不要清掉玩家刚按下的控制键（此时开始按钮的手指已抬起）
+            if (state != GameEngine.STATE_PLAY) clearInputs();
+            lastState = state;
+        }
+
+        if (state == GameEngine.STATE_MENU) {
+            drawMenu(c);
+        } else if (state == GameEngine.STATE_PLAY) {
+            drawGameHud(c);
+        } else {
+            drawOver(c);
+        }
+        postInvalidateOnAnimation();
+    }
+
+    // ---------------------------------------------------------------
+    // 菜单 / HUD / 结算
+    // ---------------------------------------------------------------
+    private void drawMenu(Canvas c) {
+        c.drawColor(Color.argb(168, 7, 5, 4));
+        drawPanel(c, menuPanel, 18f, 0xE615110E, C_BORDER);
+        float cx = w / 2f;
+        float top = menuPanel.top;
+        drawTitleCentered(c, "末日行者", cx, top + dp(68f), 40f, C_AMBER);
+        drawText(c, "废土驾驶 · 无尽公路", cx, top + dp(98f), 14f, C_DIM, Paint.Align.CENTER, false);
+        drawText(c, "按住右下「油门」出发，左右转向；别撞废车，油桶和维修箱能救命。",
+                cx, top + dp(134f), 10.5f, C_DIM, Paint.Align.CENTER, false);
+        drawText(c, "丧尸可以碾过去，但会磨损车身；冲出公路会减速并持续掉耐久。",
+                cx, top + dp(156f), 10.5f, C_DIM, Paint.Align.CENTER, false);
+        drawText(c, "最佳里程  " + Math.max(engine.bestDistance, (int) engine.distance) + " m",
+                cx, top + dp(190f), 13f, C_AMBER, Paint.Align.CENTER, true);
+        drawRectButton(c, startBtn, "开始驾驶", true);
+        drawText(c, "v" + versionName, menuPanel.right - dp(16f), menuPanel.top + dp(22f), 10f,
+                C_FAINT, Paint.Align.RIGHT, false);
+    }
+
+    private void drawGameHud(Canvas c) {
+        float flash = engine.hitFlash;
+        if (flash > 0f) {
+            int a = (int) Math.min(80f, flash * 150f);
+            c.drawColor(Color.argb(a, 255, 40, 30));
+        }
+
+        float left = dp(12f), top = dp(10f), ph = dp(70f);
+        float leftW = Math.min(dp(320f), Math.max(dp(190f), w * 0.38f));
+        tmp.set(left, top, left + leftW, top + ph);
+        drawPanel(c, tmp, 13f, C_PANEL, C_BORDER);
+        drawText(c, "末日公路", left + dp(12f), top + dp(17f), 10f, C_DIM, Paint.Align.LEFT, false);
+        String speedStr = String.valueOf((int) (engine.speed * 3.6f));
+        drawTitle(c, speedStr, left + dp(12f), top + dp(48f), 34f, C_TEXT);
+        float sw = textWidth(speedStr, 34f, true);
+        drawText(c, "km/h", left + dp(12f) + sw + dp(4f), top + dp(47f), 10f,
+                C_DIM, Paint.Align.LEFT, false);
+        drawText(c, "行驶 " + (int) engine.distance + " m  ·  击杀 " + engine.kills,
+                left + dp(12f), top + dp(64f), 9.5f, C_DIM, Paint.Align.LEFT, false);
+
+        float rightW = Math.min(dp(265f), Math.max(dp(175f), w * 0.34f));
+        float rx = w - dp(12f) - rightW;
+        tmp.set(rx, top, w - dp(12f), top + ph);
+        drawPanel(c, tmp, 13f, C_PANEL, C_BORDER);
+        drawBar(c, rx + dp(12f), top + dp(24f), rightW - dp(24f), dp(9f),
+                engine.fuel / GameEngine.FUEL_MAX, 0xFFFFC857);
+        drawText(c, "燃油", rx + dp(12f), top + dp(18f), 10f, C_DIM, Paint.Align.LEFT, false);
+        drawText(c, (int) engine.fuel + "%", rx + rightW - dp(12f), top + dp(18f), 10f,
+                C_AMBER, Paint.Align.RIGHT, false);
+        drawBar(c, rx + dp(12f), top + dp(51f), rightW - dp(24f), dp(9f),
+                engine.health / GameEngine.HEALTH_MAX, 0xFF9CE287);
+        drawText(c, "车体耐久", rx + dp(12f), top + dp(45f), 10f, C_DIM, Paint.Align.LEFT, false);
+        drawText(c, (int) Math.max(0f, engine.health) + "%", rx + rightW - dp(12f), top + dp(45f), 10f,
+                C_GREEN, Paint.Align.RIGHT, false);
+
+        if (engine.messageT > 0f && engine.message != null && !engine.message.isEmpty()) {
+            drawPill(c, engine.message, w / 2f, top + ph + dp(24f), 0xD9140F0C, C_BORDER, C_TEXT);
+        }
+        if (engine.offRoad) {
+            drawPill(c, "已冲出公路！正在减速并损伤底盘", w / 2f, top + ph + dp(54f),
+                    0xD93A1612, 0xCCFF6B5B, 0xFFFFD7D1);
+        }
+        if (engine.runTime < 8f) {
+            drawText(c, "油门前进 · 左右转向 · 收集油桶与维修箱",
+                    w / 2f, h - dp(122f), 9.5f, C_FAINT, Paint.Align.CENTER, false);
+        }
+
+        // 转向按钮
+        drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0);
+        drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0);
+        // 刹车 / 油门
+        drawPedal(c, brakeX, brakeY, brakeR, "刹车", false, brakePointer >= 0);
+        drawPedal(c, gasX, gasY, gasR, "油门", true, gasPointer >= 0);
+    }
+
+    private void drawOver(Canvas c) {
+        c.drawColor(Color.argb(178, 7, 5, 4));
+        drawPanel(c, overPanel, 18f, 0xEC15110E, 0x99FF7A68);
+        float cx = w / 2f, top = overPanel.top;
+        drawTitleCentered(c, "旅程结束", cx, top + dp(60f), 32f, C_AMBER);
+        drawText(c, engine.overReason == null ? "" : engine.overReason,
+                cx, top + dp(92f), 13f, 0xFFFFB8A8, Paint.Align.CENTER, false);
+        drawText(c, "行驶距离  " + (int) engine.distance + " m",
+                cx, top + dp(130f), 18f, C_TEXT, Paint.Align.CENTER, true);
+        drawText(c, "碾过丧尸  " + engine.kills + " 只", cx, top + dp(158f), 12f,
+                C_DIM, Paint.Align.CENTER, false);
+        drawText(c, "最佳里程  " + engine.bestDistance + " m", cx, top + dp(184f), 12f,
+                C_AMBER, Paint.Align.CENTER, true);
+        drawRectButton(c, retryBtn, "再试一次", true);
+        drawRectButton(c, menuBtn, "返回标题", false);
+    }
+
+    // ---------------------------------------------------------------
+    // 控件
+    // ---------------------------------------------------------------
+    private void drawSteerButton(Canvas c, float cx, float cy, float r, int dir, boolean pressed) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(pressed ? 0xCC6B3E22 : 0xAA1B1512);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.6f));
+        p.setColor(pressed ? 0xFFFFC06B : 0x88FFBA75);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(C_TEXT);
+        float s = dp(12f);
+        path.reset();
+        if (dir < 0) {
+            path.moveTo(cx + s * 0.65f, cy - s);
+            path.lineTo(cx - s * 0.75f, cy);
+            path.lineTo(cx + s * 0.65f, cy + s);
+        } else {
+            path.moveTo(cx - s * 0.65f, cy - s);
+            path.lineTo(cx + s * 0.75f, cy);
+            path.lineTo(cx - s * 0.65f, cy + s);
+        }
+        path.close();
+        c.drawPath(path, p);
+        drawText(c, dir < 0 ? "左转" : "右转", cx, cy + r + dp(17f), 9f,
+                pressed ? C_AMBER : C_DIM, Paint.Align.CENTER, false);
+    }
+
+    private void drawPedal(Canvas c, float cx, float cy, float r, String label, boolean gas, boolean pressed) {
+        p.setStyle(Paint.Style.FILL);
+        if (pressed) p.setColor(gas ? 0xCCB96A23 : 0xCC8B2D25);
+        else p.setColor(gas ? 0xB02A1C11 : 0xA61C1211);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(2f));
+        p.setColor(gas ? 0xFFFFC16B : 0xFFF27968);
+        c.drawCircle(cx, cy, r, p);
+        drawText(c, label, cx, cy + (gas ? dp(6f) : dp(5f)), gas ? 16f : 12f,
+                pressed ? 0xFF20140C : C_TEXT, Paint.Align.CENTER, true);
+    }
+
+    private void drawRectButton(Canvas c, RectF r, String label, boolean primary) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(primary ? 0xCCB56324 : 0x99171210);
+        c.drawRoundRect(r, dp(11f), dp(11f), p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.4f));
+        p.setColor(primary ? 0xFFFFD28A : 0x88D8B38C);
+        c.drawRoundRect(r, dp(11f), dp(11f), p);
+        drawText(c, label, r.centerX(), r.centerY() + dp(5f), 14f,
+                primary ? 0xFF23140A : C_TEXT, Paint.Align.CENTER, true);
+    }
+
+    private void drawBar(Canvas c, float x, float y, float width, float height, float ratio, int color) {
+        if (ratio < 0f) ratio = 0f;
+        if (ratio > 1f) ratio = 1f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0x99100C0A);
+        c.drawRoundRect(x, y, x + width, y + height, height / 2f, height / 2f, p);
+        if (ratio > 0.004f) {
+            p.setColor(color);
+            c.drawRoundRect(x, y, x + Math.max(height, width * ratio), y + height,
+                    height / 2f, height / 2f, p);
+        }
+    }
+
+    private void drawPill(Canvas c, String text, float cx, float cy, int bg, int border, int color) {
+        tp.setStyle(Paint.Style.FILL);
+        tp.setTextSize(dp(11.5f));
+        tp.setTypeface(bold);
+        float tw = tp.measureText(text);
+        float pw = Math.min(w - dp(20f), tw + dp(28f));
+        float ph = dp(27f);
+        tmp.set(cx - pw / 2f, cy - ph / 2f, cx + pw / 2f, cy + ph / 2f);
+        drawPanel(c, tmp, 14f, bg, border);
+        drawText(c, text, cx, cy + dp(4f), 11.5f, color, Paint.Align.CENTER, true);
+    }
+
+    private void drawPanel(Canvas c, RectF r, float radius, int fill, int border) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(fill);
+        c.drawRoundRect(r, dp(radius), dp(radius), p);
+        if (border != 0) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1f));
+            p.setColor(border);
+            c.drawRoundRect(r, dp(radius), dp(radius), p);
+        }
+    }
+
+    private void drawTitle(Canvas c, String text, float x, float y, float size, int color) {
+        drawTitleAligned(c, text, x, y, size, color, Paint.Align.LEFT);
+    }
+
+    private void drawTitleCentered(Canvas c, String text, float x, float y, float size, int color) {
+        drawTitleAligned(c, text, x, y, size, color, Paint.Align.CENTER);
+    }
+
+    private void drawTitleAligned(Canvas c, String text, float x, float y, float size, int color,
+                                  Paint.Align align) {
+        tp.setStyle(Paint.Style.FILL);
+        tp.setTypeface(condensed);
+        tp.setTextAlign(align);
+        tp.setTextSize(dp(size));
+        tp.setColor(0xAA000000);
+        c.drawText(text, x + dp(1.6f), y + dp(2f), tp);
+        tp.setColor(color);
+        c.drawText(text, x, y, tp);
+    }
+
+    private void drawText(Canvas c, String text, float x, float y, float size, int color,
+                          Paint.Align align, boolean boldFont) {
+        tp.setStyle(Paint.Style.FILL);
+        tp.setTextSize(dp(size));
+        tp.setColor(color);
+        tp.setTextAlign(align);
+        tp.setTypeface(boldFont ? bold : regular);
+        c.drawText(text, x, y, tp);
+    }
+
+    private float textWidth(String text, float size, boolean boldFont) {
+        tp.setStyle(Paint.Style.FILL);
+        tp.setTextSize(dp(size));
+        tp.setTypeface(boldFont ? bold : regular);
+        return tp.measureText(text);
+    }
+
+    // ---------------------------------------------------------------
+    // 触摸
+    // ---------------------------------------------------------------
+    /** 暂停/失去窗口时调用，避免恢复后油门或方向被卡在按下状态。 */
+    public void releaseAllInputs() {
+        clearInputs();
+        postInvalidateOnAnimation();
+    }
+
+    private void clearInputs() {
+        engine.inputLeft = false;
+        engine.inputRight = false;
+        engine.inputGas = false;
+        engine.inputBrake = false;
+        leftPointer = rightPointer = gasPointer = brakePointer = -1;
+    }
+
+    private boolean hit(float x, float y, float cx, float cy, float r) {
+        float dx = x - cx, dy = y - cy;
+        float rr = r + dp(5f);
+        return dx * dx + dy * dy <= rr * rr;
+    }
+
+    private boolean pressButton(int id, float x, float y) {
+        if (gasPointer < 0 && hit(x, y, gasX, gasY, gasR)) {
+            gasPointer = id;
+            engine.inputGas = true;
+            return true;
+        }
+        if (brakePointer < 0 && hit(x, y, brakeX, brakeY, brakeR)) {
+            brakePointer = id;
+            engine.inputBrake = true;
+            return true;
+        }
+        if (leftPointer < 0 && hit(x, y, leftX, steerY, steerR)) {
+            leftPointer = id;
+            engine.inputLeft = true;
+            return true;
+        }
+        if (rightPointer < 0 && hit(x, y, rightX, steerY, steerR)) {
+            rightPointer = id;
+            engine.inputRight = true;
+            return true;
+        }
+        return false;
+    }
+
+    private void releaseButton(int id) {
+        if (id == leftPointer) { leftPointer = -1; engine.inputLeft = false; }
+        if (id == rightPointer) { rightPointer = -1; engine.inputRight = false; }
+        if (id == gasPointer) { gasPointer = -1; engine.inputGas = false; }
+        if (id == brakePointer) { brakePointer = -1; engine.inputBrake = false; }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        ensureLayout();
+        int action = e.getActionMasked();
+        int idx = e.getActionIndex();
+        float x = e.getX(idx), y = e.getY(idx);
+        int state = engine.state;
+        if (state == GameEngine.STATE_MENU) {
+            if (action == MotionEvent.ACTION_DOWN && startBtn.contains(x, y)) {
+                engine.requestStart();
+            }
+            return true;
+        }
+        if (state == GameEngine.STATE_OVER) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                if (retryBtn.contains(x, y)) {
+                    engine.requestStart();
+                } else if (menuBtn.contains(x, y)) {
+                    engine.requestMenu();
+                }
+            }
+            return true;
+        }
+        // STATE_PLAY
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            pressButton(e.getPointerId(idx), x, y);
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            releaseButton(e.getPointerId(idx));
+            return true;
+        }
+        if (action == MotionEvent.ACTION_CANCEL) {
+            clearInputs();
+            return true;
+        }
+        return true;
+    }
+
+    public boolean handleBack() {
+        if (engine.state == GameEngine.STATE_OVER) {
+            engine.requestMenu();
+            return true;
+        }
+        return false;
+    }
+}
