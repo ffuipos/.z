@@ -228,7 +228,7 @@ public class GameEngine {
 
     private float aheadZ() {
         // 沿当前前进方向，在车前方 205~235 处生成
-        return carZ + forwardZ() * (205f + rnd.nextFloat() * 30f);
+        return carZ + forwardZ() * (140f + rnd.nextFloat() * 30f);
     }
 
     public void update(float dt) {

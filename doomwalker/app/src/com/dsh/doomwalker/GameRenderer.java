@@ -194,16 +194,16 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             lookZ = fz - cosA * 4.4f;
             fov = 60f;
         } else {
-            // 驾驶：镜头更高更远地俯视车尾，看到更多路面，减少"物品直冲过来"的压迫感
+            // 驾驶：中等追尾视角，物品从雾中迎面靠近（透视放大），而不是高空平移
             float fwx = engine.forwardX();
             float fwz = engine.forwardZ();
-            camX = engine.carX - fwx * 12.5f;
-            camY = 5.6f;
-            camZ = engine.carZ - fwz * 12.5f;
-            lookX = engine.carX + fwx * 8f;
-            lookY = 1.2f;
-            lookZ = engine.carZ + fwz * 8f;
-            fov = 55f + Math.min(30f, engine.speed) * 0.18f;
+            camX = engine.carX - fwx * 10.8f;
+            camY = 5.0f;
+            camZ = engine.carZ - fwz * 10.8f;
+            lookX = engine.carX + fwx * 7.5f;
+            lookY = 1.35f;
+            lookZ = engine.carZ + fwz * 7.5f;
+            fov = 56f + Math.min(32f, engine.speed) * 0.20f;
         }
         Matrix.setLookAtM(view, 0, camX, camY, camZ, lookX, lookY, lookZ, 0f, 1f, 0f);
 
@@ -215,8 +215,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform3f(hCamPos, camX, camY, camZ);
         GLES20.glUniform3f(hLightDir, 0.46f, 0.82f, 0.34f);
         GLES20.glUniform3f(hFogColor, FOG_R, FOG_G, FOG_B);
-        GLES20.glUniform1f(hFogNear, 35f);
-        GLES20.glUniform1f(hFogFar, 205f);
+        GLES20.glUniform1f(hFogNear, 18f);
+        GLES20.glUniform1f(hFogFar, 110f);
 
         drawGroundAndRoad();
         drawRoadsideProps();
