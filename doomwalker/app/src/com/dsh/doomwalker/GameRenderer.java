@@ -694,11 +694,11 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(parent, 0f, 1.58f, -0.62f, 1.40f, 0.06f, 0.14f, 0xFF2A2420, 0, 0, 0, false);
         // 仪表盘台（引擎盖后端）
         part(parent, 0f, 1.12f, -1.15f, 1.60f, 0.12f, 0.42f, 0xFF1E1A17, 0, 0, 0, false);
-        // 方向盘（左舵，屏幕下方，圆盘 + 中心 + 辐条）
-        part(parent, -0.42f, 1.40f, -0.70f, 0.38f, 0.05f, 0.38f, 0xFF3A2E26, 24f, 0, 0, true);
-        part(parent, -0.42f, 1.40f, -0.66f, 0.13f, 0.13f, 0.11f, 0xFF1D1A17, 0, 0, 0, false);
-        part(parent, -0.42f, 1.40f, -0.70f, 0.33f, 0.04f, 0.04f, 0xFF1D1A17, 0, 0, 0, false);
-        part(parent, -0.42f, 1.40f, -0.70f, 0.04f, 0.33f, 0.04f, 0xFF1D1A17, 0, 0, 0, false);
+        // 方向盘（真实比例：半径 0.19，离眼睛约 0.55，只在屏幕下缘露出一道弧）
+        part(parent, -0.42f, 1.28f, -0.85f, 0.19f, 0.045f, 0.19f, 0xFF3A2E26, 24f, 0, 0, true);
+        part(parent, -0.42f, 1.28f, -0.81f, 0.07f, 0.07f, 0.06f, 0xFF1D1A17, 0, 0, 0, false);
+        part(parent, -0.42f, 1.28f, -0.85f, 0.17f, 0.035f, 0.035f, 0xFF1D1A17, 0, 0, 0, false);
+        part(parent, -0.42f, 1.28f, -0.85f, 0.035f, 0.17f, 0.035f, 0xFF1D1A17, 0, 0, 0, false);
     }
 
     private void drawFirstPersonHands() {
