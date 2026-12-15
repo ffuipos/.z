@@ -34,10 +34,11 @@ public class GameView extends View {
     private final RectF spriteRect = new RectF();
 
     // 像素画精灵
-    private Bitmap sprShadow, sprGovernment, sprTurret, sprFarm, sprCityWall, sprGate, sprSite;
-    private final Bitmap[] sprWater = new Bitmap[2];
-    private Bitmap sprBridge;
-    private final Bitmap[] sprMountain = new Bitmap[2];
+    private Bitmap sprShadow, sprGovernment, sprTurretBase, sprTurretGun, sprFarm,
+            sprCityWall, sprGate, sprSite;
+    private final Bitmap[] sprRiver = new Bitmap[32];
+    private final Bitmap[] sprBridge = new Bitmap[8];
+    private final Bitmap[] sprMountain = new Bitmap[32];
     private final Bitmap[] sprTree = new Bitmap[2];
     private final Bitmap[] sprRock = new Bitmap[2];
     private final Bitmap[] sprWarrior = new Bitmap[2];
@@ -112,16 +113,15 @@ public class GameView extends View {
         spritePaint.setAntiAlias(false);
         sprShadow = loadSprite(R.drawable.spr_shadow, opts);
         sprGovernment = loadSprite(R.drawable.spr_government, opts);
-        sprTurret = loadSprite(R.drawable.spr_turret, opts);
+        sprTurretBase = loadSprite(R.drawable.spr_turret_base, opts);
+        sprTurretGun = loadSprite(R.drawable.spr_turret_gun, opts);
         sprFarm = loadSprite(R.drawable.spr_farm, opts);
         sprCityWall = loadSprite(R.drawable.spr_city_wall, opts);
         sprGate = loadSprite(R.drawable.spr_gate, opts);
         sprSite = loadSprite(R.drawable.spr_site, opts);
-        sprWater[0] = loadSprite(R.drawable.spr_water_0, opts);
-        sprWater[1] = loadSprite(R.drawable.spr_water_1, opts);
-        sprBridge = loadSprite(R.drawable.spr_bridge, opts);
-        sprMountain[0] = loadSprite(R.drawable.spr_mountain_0, opts);
-        sprMountain[1] = loadSprite(R.drawable.spr_mountain_1, opts);
+        loadAtlasTiles(loadSprite(R.drawable.spr_river_atlas, opts), sprRiver, 8, 32);
+        loadAtlasTiles(loadSprite(R.drawable.spr_bridge_atlas, opts), sprBridge, 4, 8);
+        loadAtlasTiles(loadSprite(R.drawable.spr_mountain_atlas, opts), sprMountain, 8, 32);
         sprTree[0] = loadSprite(R.drawable.spr_tree_0, opts);
         sprTree[1] = loadSprite(R.drawable.spr_tree_1, opts);
         sprRock[0] = loadSprite(R.drawable.spr_rock_0, opts);
@@ -293,6 +293,19 @@ public class GameView extends View {
         return BitmapFactory.decodeResource(getResources(), res, opts);
     }
 
+    /** 把地形自动衔接图集裁成 64×64 的单格素材。 */
+    private void loadAtlasTiles(Bitmap atlas, Bitmap[] out, int columns, int count) {
+        if (atlas == null) return;
+        int tile = 64;
+        for (int i = 0; i < count && i < out.length; i++) {
+            int tx = (i % columns) * tile;
+            int ty = (i / columns) * tile;
+            if (tx + tile <= atlas.getWidth() && ty + tile <= atlas.getHeight()) {
+                out[i] = Bitmap.createBitmap(atlas, tx, ty, tile, tile);
+            }
+        }
+    }
+
     private void drawSprite(Canvas c, Bitmap bmp, float worldX, float worldY,
                             float worldW, float worldH, boolean flip) {
         if (bmp == null) return;
@@ -430,11 +443,11 @@ public class GameView extends View {
         float mapB = Math.min(arenaTop + arenaH, wy(Game.H));
 
         float cellPx = Game.CELL * scale;
-        // 草地贴图跟着相机滚动；每张贴图铺满 2x2 格
+        // 草地贴图跟着相机滚动；每张贴图铺满 8x8 格，重复感更低
         if (mapR > mapL && mapB > mapT) {
             rect.set(mapL, mapT, mapR, mapB);
             if (grassTile != null) {
-                float tilePx = cellPx * 2f;
+                float tilePx = cellPx * 8f;
                 grassMatrix.setScale(tilePx / grassTile.getWidth(), tilePx / grassTile.getHeight());
                 grassMatrix.postTranslate(
                         arenaLeft + arenaW / 2f - camX * scale,
@@ -454,28 +467,52 @@ public class GameView extends View {
             }
         }
 
-        // 只画视野内的网格线
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(dp(1));
-        stroke.setColor(0x33FFFFFF);
-        float worldLeft = camX - arenaW / (2f * scale);
-        float worldRight = camX + arenaW / (2f * scale);
-        float worldTop = camY - arenaH / (2f * scale);
-        float worldBottom = camY + arenaH / (2f * scale);
-        int col0 = Math.max(0, (int) Math.floor(worldLeft / Game.CELL));
-        int col1 = Math.min(Game.GRID_COLS, (int) Math.ceil(worldRight / Game.CELL));
-        int row0 = Math.max(0, (int) Math.floor(worldTop / Game.CELL));
-        int row1 = Math.min(Game.GRID_ROWS, (int) Math.ceil(worldBottom / Game.CELL));
-        for (int col = col0; col <= col1; col++) {
-            float x = wx(col * Game.CELL);
-            c.drawLine(x, mapT, x, mapB, stroke);
-        }
-        for (int row = row0; row <= row1; row++) {
-            float y = wy(row * Game.CELL);
-            c.drawLine(mapL, y, mapR, y, stroke);
+        // 平时不画网格，让草地/河岸/山地自然连在一起；只有建筑或采集面板打开时才显示网格方便对齐。
+        if (panelMode != 0) {
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(dp(1));
+            stroke.setColor(0x3DFFFFFF);
+            float worldLeft = camX - arenaW / (2f * scale);
+            float worldRight = camX + arenaW / (2f * scale);
+            float worldTop = camY - arenaH / (2f * scale);
+            float worldBottom = camY + arenaH / (2f * scale);
+            int col0 = Math.max(0, (int) Math.floor(worldLeft / Game.CELL));
+            int col1 = Math.min(Game.GRID_COLS, (int) Math.ceil(worldRight / Game.CELL));
+            int row0 = Math.max(0, (int) Math.floor(worldTop / Game.CELL));
+            int row1 = Math.min(Game.GRID_ROWS, (int) Math.ceil(worldBottom / Game.CELL));
+            for (int col = col0; col <= col1; col++) {
+                float x = wx(col * Game.CELL);
+                c.drawLine(x, mapT, x, mapB, stroke);
+            }
+            for (int row = row0; row <= row1; row++) {
+                float y = wy(row * Game.CELL);
+                c.drawLine(mapL, y, mapR, y, stroke);
+            }
         }
 
         c.restore();
+    }
+
+    private boolean waterAt(int col, int row) {
+        int k = game.cellContent(col, row);
+        return k == Game.CELL_RIVER || k == Game.CELL_BRIDGE;
+    }
+
+    private boolean mountainAt(int col, int row) {
+        return game.cellContent(col, row) == Game.CELL_MOUNTAIN;
+    }
+
+    private int terrainMask(int col, int row, boolean water) {
+        int m = 0;
+        boolean n = water ? waterAt(col, row - 1) : mountainAt(col, row - 1);
+        boolean e = water ? waterAt(col + 1, row) : mountainAt(col + 1, row);
+        boolean s = water ? waterAt(col, row + 1) : mountainAt(col, row + 1);
+        boolean w = water ? waterAt(col - 1, row) : mountainAt(col - 1, row);
+        if (n) m |= 1;
+        if (e) m |= 2;
+        if (s) m |= 4;
+        if (w) m |= 8;
+        return m;
     }
 
     private void drawTerrain(Canvas c) {
@@ -484,12 +521,18 @@ public class GameView extends View {
             Game.TerrainCell t = game.terrain.get(i);
             if (!inView(t.x, t.y, 54f)) continue;
             if (t.kind == Game.TERRAIN_RIVER) {
-                drawSprite(c, sprWater[(frame + t.variant) & 1],
+                int mask = terrainMask(t.col, t.row, true);
+                drawSprite(c, sprRiver[frame * 16 + mask],
                         t.x, t.y, Game.CELL, Game.CELL, false);
             } else if (t.kind == Game.TERRAIN_BRIDGE) {
-                drawSprite(c, sprBridge, t.x, t.y, Game.CELL, Game.CELL, false);
+                // 桥头岸边：左侧/右侧是陆地时贴河岸，否则与相邻桥面/河道衔接
+                int variant = (waterAt(t.col - 1, t.row) ? 0 : 1)
+                        | (waterAt(t.col + 1, t.row) ? 0 : 2);
+                drawSprite(c, sprBridge[frame * 4 + variant],
+                        t.x, t.y, Game.CELL, Game.CELL, false);
             } else {
-                drawSprite(c, sprMountain[t.variant & 1],
+                int mask = terrainMask(t.col, t.row, false);
+                drawSprite(c, sprMountain[(t.variant & 1) * 16 + mask],
                         t.x, t.y, Game.CELL, Game.CELL, false);
             }
         }
@@ -543,7 +586,8 @@ public class GameView extends View {
         for (Game.Turret t : game.turrets) {
             if (!inView(t.x, t.y, 48f)) continue;
             drawShadow(c, t.x, t.y, 44f);
-            drawSpriteRotated(c, sprTurret, t.x, t.y, 44f, (float) Math.toDegrees(t.aim));
+            drawSprite(c, sprTurretBase, t.x, t.y, 44f, 44f, false);
+            drawSpriteRotated(c, sprTurretGun, t.x, t.y, 44f, (float) Math.toDegrees(t.aim));
             if (t.hp < t.maxHp) hpPip(c, wx(t.x), wy(t.y) - 25f * scale, t.r * 2f, t.hp / t.maxHp);
         }
     }
