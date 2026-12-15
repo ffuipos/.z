@@ -101,6 +101,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
     private long lastNanos;
     private float sceneTime;
+    private float carPitch; // 平滑的车身俯仰角（加速抬头/刹车点头）
 
     public GameRenderer(GameEngine engine) {
         this.engine = engine;
@@ -165,6 +166,13 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         sceneTime += dt;
 
         if (engine.state == GameEngine.STATE_PLAY) engine.update(dt);
+
+        // 车身俯仰平滑过渡（加速抬头、刹车点头）
+        float targetPitch = (engine.state == GameEngine.STATE_PLAY && !engine.onFoot)
+                ? ((engine.inputGas && !engine.inputBrake ? 1.7f : 0f)
+                    + (engine.inputBrake ? -2.4f : 0f))
+                : 0f;
+        carPitch += (targetPitch - carPitch) * Math.min(1f, dt * 8f);
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
         drawSky();
@@ -635,11 +643,15 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         float steer = engine.onFoot ? 0f
                 : (engine.inputRight ? 1f : 0f) - (engine.inputLeft ? 1f : 0f);
         float move = Math.min(1f, sp / 24f);
-        float bounce = (float) Math.sin(sceneTime * 12f) * 0.025f * Math.min(1f, sp / 12f);
-        float roll = steer * 2.2f * move;
+        float speedNorm = Math.min(1f, sp / 20f);
+        // 悬挂颠簸：多频叠加，随速度增强
+        float bounce = (float) (Math.sin(sceneTime * 16f) * 0.045f
+                + Math.sin(sceneTime * 7.3f) * 0.028f) * speedNorm;
+        float roll = steer * 3.5f * move;
         Matrix.setIdentityM(parent, 0);
         Matrix.translateM(parent, 0, carX, bounce, engine.carZ);
         Matrix.rotateM(parent, 0, engine.carYaw, 0f, 1f, 0f);
+        Matrix.rotateM(parent, 0, carPitch, 1f, 0f, 0f);
         Matrix.rotateM(parent, 0, roll, 0f, 0f, 1f);
 
         // 车轴/底盘
@@ -667,15 +679,36 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(parent, -0.62f, 1.98f, 0.35f, 0.10f, 0.14f, 1.80f, 0xFF221C18, 0, 0, 0, false);
         part(parent, 0.06f, 2.08f, 0.34f, 0.34f, 0.32f, 0.34f, 0xFF7A3424, 0, 0, 0, true);
         part(parent, 0.06f, 2.36f, 0.34f, 0.30f, 0.10f, 0.40f, 0xFF2D231D, 0, 0, 0, false);
-        // 四个轮子
+        // 四个轮子：随行驶滚动，前轮随转向偏转
+        float wheelSpin = (float) Math.toDegrees(-engine.carZ / 0.48f);
+        float frontSteer = steer * 18f * move;
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
-                part(parent, sx * 0.96f, 0.48f, sz * 1.34f, 0.48f, 0.28f, 0.48f,
-                        0xFF0E0D0C, 0, 0, 90f, true);
-                part(parent, sx * 1.06f, 0.48f, sz * 1.34f, 0.22f, 0.19f, 0.22f,
-                        0xFF726A5D, 0, 0, 90f, true);
+                float steerY = (sz < 0) ? frontSteer : 0f; // 车头在 -z，前轮转向
+                drawWheel(sx * 0.96f, 0.48f, sz * 1.34f, wheelSpin, steerY);
             }
         }
+    }
+
+    private void drawWheel(float wx, float wy, float wz, float spin, float steerY) {
+        // 轮胎（外圈）
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, wx, wy, wz);
+        Matrix.rotateM(model, 0, steerY, 0f, 1f, 0f);
+        Matrix.rotateM(model, 0, 90f, 0f, 0f, 1f);
+        Matrix.rotateM(model, 0, spin, 1f, 0f, 0f);
+        Matrix.scaleM(model, 0, 0.48f, 0.28f, 0.48f);
+        Matrix.multiplyMM(composed, 0, parent, 0, model, 0);
+        drawMesh(cylinderVbo, cylinderCount, composed, 0xFF0E0D0C);
+        // 轮毂
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, wx, wy, wz);
+        Matrix.rotateM(model, 0, steerY, 0f, 1f, 0f);
+        Matrix.rotateM(model, 0, 90f, 0f, 0f, 1f);
+        Matrix.rotateM(model, 0, spin, 1f, 0f, 0f);
+        Matrix.scaleM(model, 0, 0.22f, 0.19f, 0.22f);
+        Matrix.multiplyMM(composed, 0, parent, 0, model, 0);
+        drawMesh(cylinderVbo, cylinderCount, composed, 0xFF726A5D);
     }
 
     // ---------------------------------------------------------------
