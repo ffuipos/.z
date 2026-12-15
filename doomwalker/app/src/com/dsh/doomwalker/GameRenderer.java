@@ -42,12 +42,14 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             "uniform vec3 uFogColor;\n" +
             "uniform float uFogNear;\n" +
             "uniform float uFogFar;\n" +
+            "uniform float uAmbient;\n" +
             "varying vec3 vNormal;\n" +
             "varying float vFog;\n" +
             "void main() {\n" +
             "  vec3 n = normalize(vNormal);\n" +
             "  float diff = max(dot(n, normalize(uLightDir)), 0.0);\n" +
-            "  vec3 col = uColor.rgb * (0.36 + 0.64 * diff);\n" +
+            "  float light = uAmbient + (1.0 - uAmbient) * diff;\n" +
+            "  vec3 col = uColor.rgb * light;\n" +
             "  float fog = clamp((vFog - uFogNear) / (uFogFar - uFogNear), 0.0, 1.0);\n" +
             "  col = mix(col, uFogColor, fog * 0.92);\n" +
             "  gl_FragColor = vec4(col, uColor.a);\n" +
@@ -68,11 +70,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             "uniform vec3 uBottom;\n" +
             "uniform vec3 uSunColor;\n" +
             "uniform vec2 uSunPos;\n" +
+            "uniform float uHaze;\n" +
             "void main() {\n" +
             "  float t = clamp(vUv.y * 0.5 + 0.56, 0.0, 1.0);\n" +
             "  vec3 col = mix(uBottom, uTop, t);\n" +
             "  // 地平线附近的橙色尘霾\n" +
-            "  col += vec3(0.22, 0.10, 0.03) * (1.0 - smoothstep(-0.20, 0.35, vUv.y));\n" +
+            "  col += vec3(0.22, 0.10, 0.03) * uHaze * (1.0 - smoothstep(-0.20, 0.35, vUv.y));\n" +
             "  vec2 p = vec2(vUv.x, vUv.y * 0.86);\n" +
             "  float d = distance(p, uSunPos);\n" +
             "  col += uSunColor * (1.0 - smoothstep(0.04, 0.46, d)) * 0.70;\n" +
@@ -86,7 +89,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
     private int mainProgram, skyProgram;
     private int hPos, hNormal, hVP, hModel, hCamPos, hColor, hLightDir, hFogColor, hFogNear, hFogFar;
-    private int hSkyPos, hSkyTop, hSkyBottom, hSkySunColor, hSkySunPos;
+    private int hSkyPos, hSkyTop, hSkyBottom, hSkySunColor, hSkySunPos, hHaze;
+    private int hAmbient;
 
     private int cubeVbo, cylinderVbo, sphereVbo, skyVbo;
     private int cubeCount, cylinderCount, sphereCount;
@@ -95,6 +99,13 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private final float[] proj = new float[16];
     private final float[] view = new float[16];
     private final float[] vp = new float[16];
+    private final float[] skyTop = new float[3];
+    private final float[] skyBottom = new float[3];
+    private final float[] sunColor = new float[3];
+    private final float[] sunPos = new float[2];
+    private final float[] fogCol = new float[3];
+    private float ambient = 0.36f;
+    private float haze = 1f;
     private final float[] parent = new float[16];
     private final float[] model = new float[16];
     private final float[] composed = new float[16];
@@ -129,12 +140,14 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         hFogColor = GLES20.glGetUniformLocation(mainProgram, "uFogColor");
         hFogNear = GLES20.glGetUniformLocation(mainProgram, "uFogNear");
         hFogFar = GLES20.glGetUniformLocation(mainProgram, "uFogFar");
+        hAmbient = GLES20.glGetUniformLocation(mainProgram, "uAmbient");
 
         hSkyPos = GLES20.glGetAttribLocation(skyProgram, "aPos");
         hSkyTop = GLES20.glGetUniformLocation(skyProgram, "uTop");
         hSkyBottom = GLES20.glGetUniformLocation(skyProgram, "uBottom");
         hSkySunColor = GLES20.glGetUniformLocation(skyProgram, "uSunColor");
         hSkySunPos = GLES20.glGetUniformLocation(skyProgram, "uSunPos");
+        hHaze = GLES20.glGetUniformLocation(skyProgram, "uHaze");
 
         cubeVbo = uploadMesh(buildCube());
         cylinderVbo = uploadMesh(buildCylinder());
@@ -176,6 +189,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         carPitch += (targetPitch - carPitch) * Math.min(1f, dt * 8f);
 
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+        computeDayNight();
         drawSky();
 
         float camX, camY, camZ, lookX, lookY, lookZ, fov;
@@ -243,9 +257,10 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniformMatrix4fv(hVP, 1, false, vp, 0);
         GLES20.glUniform3f(hCamPos, camX, camY, camZ);
         GLES20.glUniform3f(hLightDir, 0.46f, 0.82f, 0.34f);
-        GLES20.glUniform3f(hFogColor, FOG_R, FOG_G, FOG_B);
+        GLES20.glUniform3f(hFogColor, fogCol[0], fogCol[1], fogCol[2]);
         GLES20.glUniform1f(hFogNear, 18f);
         GLES20.glUniform1f(hFogFar, 110f);
+        GLES20.glUniform1f(hAmbient, ambient);
 
         drawGroundAndRoad();
         drawRoadsideProps();
@@ -414,14 +429,70 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         return id[0];
     }
 
+    private void computeDayNight() {
+        float sh = engine.sunHeight(); // -1 午夜 .. 1 正午，0 日出/日落地平线
+        // 关键帧
+        final float[] topDay = {0.22f, 0.47f, 0.78f};
+        final float[] topDawn = {0.42f, 0.28f, 0.22f};
+        final float[] topNight = {0.02f, 0.03f, 0.10f};
+        final float[] botDay = {0.78f, 0.85f, 0.90f};
+        final float[] botDawn = {0.96f, 0.52f, 0.26f};
+        final float[] botNight = {0.05f, 0.06f, 0.15f};
+        final float[] fogDawn = {0.45f, 0.28f, 0.18f};
+        final float[] fogDay = {0.58f, 0.36f, 0.23f};
+        final float[] fogNight = {0.06f, 0.07f, 0.12f};
+
+        if (sh >= 0f) {
+            float k = clamp01(sh);
+            lerp3(skyTop, topDawn, topDay, k);
+            lerp3(skyBottom, botDawn, botDay, k);
+            lerp3(fogCol, fogDawn, fogDay, k);
+        } else {
+            float k = clamp01(-sh);
+            lerp3(skyTop, topDawn, topNight, k);
+            lerp3(skyBottom, botDawn, botNight, k);
+            lerp3(fogCol, fogDawn, fogNight, k);
+        }
+
+        // 太阳 / 月亮
+        sunPos[0] = 0.32f;
+        if (sh > -0.03f) {
+            // 太阳：日出到正午到日落
+            sunPos[1] = sh * 0.85f - 0.12f;
+            float warmth = clamp01(sh);
+            sunColor[0] = 1.0f;
+            sunColor[1] = 0.55f + 0.35f * warmth;
+            sunColor[2] = 0.22f + 0.08f * warmth;
+        } else {
+            // 月亮：冷白
+            sunPos[1] = 0.25f + (-sh) * 0.45f;
+            sunColor[0] = 0.78f;
+            sunColor[1] = 0.84f;
+            sunColor[2] = 0.96f;
+        }
+
+        // 环境光：黑夜暗，白天亮
+        ambient = 0.10f + 0.26f * clamp01((sh + 1f) * 0.5f);
+        haze = clamp01((sh + 1f) * 0.5f);
+    }
+
+    private float clamp01(float v) { return v < 0f ? 0f : (v > 1f ? 1f : v); }
+
+    private void lerp3(float[] out, float[] a, float[] b, float k) {
+        out[0] = a[0] + (b[0] - a[0]) * k;
+        out[1] = a[1] + (b[1] - a[1]) * k;
+        out[2] = a[2] + (b[2] - a[2]) * k;
+    }
+
     private void drawSky() {
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glUseProgram(skyProgram);
-        GLES20.glUniform3f(hSkyTop, 0.075f, 0.075f, 0.115f);
-        GLES20.glUniform3f(hSkyBottom, 0.67f, 0.36f, 0.18f);
-        GLES20.glUniform3f(hSkySunColor, 1.0f, 0.60f, 0.26f);
-        GLES20.glUniform2f(hSkySunPos, 0.38f, 0.18f);
+        GLES20.glUniform3f(hSkyTop, skyTop[0], skyTop[1], skyTop[2]);
+        GLES20.glUniform3f(hSkyBottom, skyBottom[0], skyBottom[1], skyBottom[2]);
+        GLES20.glUniform3f(hSkySunColor, sunColor[0], sunColor[1], sunColor[2]);
+        GLES20.glUniform2f(hSkySunPos, sunPos[0], sunPos[1]);
+        GLES20.glUniform1f(hHaze, haze);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, skyVbo);
         GLES20.glEnableVertexAttribArray(hSkyPos);
         GLES20.glVertexAttribPointer(hSkyPos, 2, GLES20.GL_FLOAT, false, 8, 0);

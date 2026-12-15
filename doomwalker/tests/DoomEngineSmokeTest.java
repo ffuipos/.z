@@ -339,6 +339,24 @@ public class DoomEngineSmokeTest {
         vp.update(1f / 60f);
         check(!vp.firstPerson, "toggle back to third person");
 
+        // 昼夜时间与太阳高度
+        GameEngine dn = new GameEngine();
+        dn.startNewRun();
+        check(Math.abs(dn.timeOfDay - 0f) < 0.001f, "starts at dawn");
+        dn.timeOfDay = 0.25f;
+        check(Math.abs(dn.sunHeight() - 1f) < 0.01f, "sun highest at noon: " + dn.sunHeight());
+        dn.timeOfDay = 0f;
+        check(Math.abs(dn.sunHeight()) < 0.01f, "sun at horizon at dawn/sunset: " + dn.sunHeight());
+        dn.timeOfDay = 0.75f;
+        check(Math.abs(dn.sunHeight() + 1f) < 0.01f, "sun lowest at midnight: " + dn.sunHeight());
+        // 时间推进
+        GameEngine dnt = new GameEngine();
+        dnt.startNewRun();
+        dnt.items.clear();
+        float t0 = dnt.timeOfDay;
+        dnt.update(1f);
+        check(dnt.timeOfDay > t0, "time advances: " + dnt.timeOfDay);
+
         // 耐久归零结束
         GameEngine d = new GameEngine();
         d.startNewRun();

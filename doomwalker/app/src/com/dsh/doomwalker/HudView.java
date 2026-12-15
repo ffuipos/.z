@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.5.0";
+    private String versionName = "0.6.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -70,9 +70,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.5.0";
+            if (versionName == null) versionName = "0.6.0";
         } catch (Exception ignored) {
-            versionName = "0.5.0";
+            versionName = "0.6.0";
         }
         setFocusable(true);
         setClickable(true);
@@ -195,7 +195,7 @@ public class HudView extends View {
         float leftW = Math.min(dp(320f), Math.max(dp(190f), w * 0.38f));
         tmp.set(left, top, left + leftW, top + ph);
         drawPanel(c, tmp, 13f, C_PANEL, C_BORDER);
-        drawText(c, "末日公路", left + dp(12f), top + dp(17f), 10f, C_DIM, Paint.Align.LEFT, false);
+        drawText(c, "末日公路 · " + phaseLabel(), left + dp(12f), top + dp(17f), 10f, C_DIM, Paint.Align.LEFT, false);
         if (engine.onFoot) {
             drawTitle(c, "徒步搜索", left + dp(12f), top + dp(45f), 21f, C_AMBER);
             float cdx = engine.footX - engine.carX;
@@ -266,6 +266,17 @@ public class HudView extends View {
         drawModeButton(c, foot, engine.nearCar);
         // 视角切换
         drawViewButton(c);
+    }
+
+    private String phaseLabel() {
+        float t = engine.timeOfDay;
+        if (t < 0.05f) return "日出";
+        else if (t < 0.30f) return "白天";
+        else if (t < 0.45f) return "下午";
+        else if (t < 0.55f) return "日落";
+        else if (t < 0.80f) return "夜晚";
+        else if (t < 0.95f) return "深夜";
+        else return "黎明";
     }
 
     private void drawOver(Canvas c) {

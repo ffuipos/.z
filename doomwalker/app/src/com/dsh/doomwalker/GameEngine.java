@@ -29,6 +29,9 @@ public class GameEngine {
     public static final float HEALTH_MAX = 100f;
     public static final float PLAYER_HEALTH_MAX = 100f;
 
+    // 昼夜循环：一天 3 分钟，timeOfDay 0=日出，0.25=正午，0.5=日落，0.75=午夜
+    public static final float DAY_LENGTH = 180f;
+
     // 车辆转向（自由驾驶，可掉头）
     public static final float TURN_RATE = 110f; // 度/秒，满速时
 
@@ -72,6 +75,7 @@ public class GameEngine {
     public volatile String overReason = "";
     public volatile float messageT;
     public volatile float runTime;
+    public volatile float timeOfDay; // 0..1
 
     // 步行角色状态（世界坐标）
     public volatile boolean onFoot;
@@ -146,6 +150,7 @@ public class GameEngine {
         message = "出发！可掉头回去捡错过的物资";
         messageT = 3.0f;
         runTime = 0f;
+        timeOfDay = 0f;
         inputLeft = inputRight = inputGas = inputBrake = false;
         walkAxisX = walkAxisY = 0f;
         onFoot = false;
@@ -211,6 +216,7 @@ public class GameEngine {
         message = "";
         messageT = 0f;
         runTime = 0f;
+        timeOfDay = 0f;
         items.clear();
     }
 
@@ -244,6 +250,11 @@ public class GameEngine {
         return carZ + forwardZ() * (140f + rnd.nextFloat() * 30f);
     }
 
+    /** 太阳高度：1=正午最高，0=日出/日落地平线，-1=午夜最低。 */
+    public float sunHeight() {
+        return (float) Math.cos((timeOfDay - 0.25f) * Math.PI * 2f);
+    }
+
     public void update(float dt) {
         if (state != STATE_PLAY) return;
         if (dt <= 0f) return;
@@ -258,6 +269,7 @@ public class GameEngine {
             firstPerson = !firstPerson;
         }
         runTime += dt;
+        timeOfDay = (runTime / DAY_LENGTH) % 1f;
 
         if (attackT > 0f) attackT = Math.max(0f, attackT - dt);
         if (attackCooldown > 0f) attackCooldown = Math.max(0f, attackCooldown - dt);
