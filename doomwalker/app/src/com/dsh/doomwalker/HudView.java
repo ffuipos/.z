@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.2.0";
+    private String versionName = "0.2.1";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -46,6 +46,7 @@ public class HudView extends View {
     private float gasR, gasX, gasY;
     private float brakeR, brakeX, brakeY;
     private float modeR, modeX, modeY;
+    private float joyBaseX, joyBaseY, joyR, joyKnobX, joyKnobY;
     private boolean lastOnFoot;
 
     private final RectF menuPanel = new RectF();
@@ -56,6 +57,7 @@ public class HudView extends View {
     private final RectF tmp = new RectF();
 
     private int leftPointer = -1, rightPointer = -1, gasPointer = -1, brakePointer = -1;
+    private int joyPointerId = -1;
 
     public HudView(Context context, GameEngine engine) {
         super(context);
@@ -64,9 +66,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.2.0";
+            if (versionName == null) versionName = "0.2.1";
         } catch (Exception ignored) {
-            versionName = "0.2.0";
+            versionName = "0.2.1";
         }
         setFocusable(true);
         setClickable(true);
@@ -96,6 +98,11 @@ public class HudView extends View {
         modeR = dp(27f);
         modeX = w - dp(70f);
         modeY = h - dp(164f);
+        joyR = dp(46f);
+        joyBaseX = dp(104f);
+        joyBaseY = h - dp(74f);
+        joyKnobX = joyBaseX;
+        joyKnobY = joyBaseY;
 
         float mw = Math.min(dp(520f), w - dp(32f));
         float mh = Math.min(dp(300f), h - dp(24f));
@@ -219,7 +226,7 @@ public class HudView extends View {
         }
         if (engine.onFoot) {
             drawCarCompass(c);
-            drawText(c, "前进/后退/左右移动 · 靠近物资自动拾取 · 回车站旁「上车」",
+            drawText(c, "拖动轮盘移动 · 靠近物资自动拾取 · 回车站旁「上车」",
                     w / 2f, h - dp(122f), 9.0f, C_FAINT, Paint.Align.CENTER, false);
         } else if (engine.runTime < 8f) {
             drawText(c, "油门前进 · 左右转向 · 收集油桶与维修箱 · 路边物资箱可下车搜",
@@ -227,12 +234,15 @@ public class HudView extends View {
         }
 
         boolean foot = engine.onFoot;
-        // 转向/步行左右
-        drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0, foot ? "左移" : "左转");
-        drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0, foot ? "右移" : "右转");
-        // 刹车/油门或后退/前进
-        drawPedal(c, brakeX, brakeY, brakeR, foot ? "后退" : "刹车", false, brakePointer >= 0);
-        drawPedal(c, gasX, gasY, gasR, foot ? "前进" : "油门", true, gasPointer >= 0);
+        if (foot) {
+            // 步行：虚拟轮盘控制 360° 移动
+            drawJoystick(c);
+        } else {
+            drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0, "左转");
+            drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0, "右转");
+            drawPedal(c, brakeX, brakeY, brakeR, "刹车", false, brakePointer >= 0);
+            drawPedal(c, gasX, gasY, gasR, "油门", true, gasPointer >= 0);
+        }
         // 下车/上车
         drawModeButton(c, foot, engine.nearCar);
     }
@@ -325,6 +335,25 @@ public class HudView extends View {
         c.drawPath(path, p);
         c.restore();
         drawText(c, "车", cx, cy + r + dp(13f), 9f, C_AMBER, Paint.Align.CENTER, true);
+    }
+
+    /** 步行虚拟轮盘：外圈 + 随手指移动的内圈，方向即角色移动方向。 */
+    private void drawJoystick(Canvas c) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xAA1B1512);
+        c.drawCircle(joyBaseX, joyBaseY, joyR, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.6f));
+        p.setColor(0x88FFBA75);
+        c.drawCircle(joyBaseX, joyBaseY, joyR, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(joyPointerId >= 0 ? 0xCCB96A23 : 0x996B3E22);
+        c.drawCircle(joyKnobX, joyKnobY, dp(21f), p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.4f));
+        p.setColor(joyPointerId >= 0 ? 0xFFFFC16B : 0x88FFBA75);
+        c.drawCircle(joyKnobX, joyKnobY, dp(21f), p);
+        drawText(c, "移动", joyBaseX, joyBaseY + joyR + dp(17f), 9f, C_DIM, Paint.Align.CENTER, false);
     }
 
     private void drawModeButton(Canvas c, boolean foot, boolean nearCar) {
@@ -441,7 +470,31 @@ public class HudView extends View {
         engine.inputRight = false;
         engine.inputGas = false;
         engine.inputBrake = false;
+        engine.walkAxisX = engine.walkAxisY = 0f;
         leftPointer = rightPointer = gasPointer = brakePointer = -1;
+        joyPointerId = -1;
+        joyKnobX = joyBaseX;
+        joyKnobY = joyBaseY;
+    }
+
+    private void updateJoystick(float x, float y) {
+        float dx = x - joyBaseX;
+        float dy = y - joyBaseY;
+        float len = (float) Math.sqrt(dx * dx + dy * dy);
+        float max = joyR;
+        if (len > max && len > 0.001f) {
+            dx = dx / len * max;
+            dy = dy / len * max;
+            len = max;
+        }
+        joyKnobX = joyBaseX + dx;
+        joyKnobY = joyBaseY + dy;
+        if (max > 0.001f) {
+            engine.walkAxisX = dx / max;
+            engine.walkAxisY = -dy / max; // 屏幕上移 = 前进
+        } else {
+            engine.walkAxisX = engine.walkAxisY = 0f;
+        }
     }
 
     private boolean hit(float x, float y, float cx, float cy, float r) {
@@ -510,11 +563,31 @@ public class HudView extends View {
                 engine.requestToggleVehicle();
                 return true;
             }
+            if (engine.onFoot && joyPointerId < 0 && hit(x, y, joyBaseX, joyBaseY, joyR * 1.4f)) {
+                joyPointerId = e.getPointerId(idx);
+                updateJoystick(x, y);
+                return true;
+            }
             pressButton(e.getPointerId(idx), x, y);
             return true;
         }
+        if (action == MotionEvent.ACTION_MOVE) {
+            if (engine.onFoot && joyPointerId >= 0) {
+                int pi = e.findPointerIndex(joyPointerId);
+                if (pi >= 0) updateJoystick(e.getX(pi), e.getY(pi));
+            }
+            return true;
+        }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            releaseButton(e.getPointerId(idx));
+            int pid = e.getPointerId(idx);
+            if (pid == joyPointerId) {
+                joyPointerId = -1;
+                engine.walkAxisX = engine.walkAxisY = 0f;
+                joyKnobX = joyBaseX;
+                joyKnobY = joyBaseY;
+                return true;
+            }
+            releaseButton(pid);
             return true;
         }
         if (action == MotionEvent.ACTION_CANCEL) {

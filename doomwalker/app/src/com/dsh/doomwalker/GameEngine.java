@@ -70,6 +70,9 @@ public class GameEngine {
 
     // 驾驶输入由 HUD 触摸写入；下车后同一组按钮控制步行（左/右/前进/后退）
     public volatile boolean inputLeft, inputRight, inputGas, inputBrake;
+    // 步行轮盘输入（-1..1 的连续方向向量），由 HUD 虚拟摇杆写入；长度即速度倍率
+    public volatile float walkAxisX;
+    public volatile float walkAxisY;
 
     private volatile boolean startRequested;
     private volatile boolean menuRequested;
@@ -112,6 +115,7 @@ public class GameEngine {
         messageT = 3.0f;
         runTime = 0f;
         inputLeft = inputRight = inputGas = inputBrake = false;
+        walkAxisX = walkAxisY = 0f;
         onFoot = false;
         footX = 0f;
         footZ = 0f;
@@ -141,6 +145,7 @@ public class GameEngine {
     public void goToMenu() {
         state = STATE_MENU;
         inputLeft = inputRight = inputGas = inputBrake = false;
+        walkAxisX = walkAxisY = 0f;
         onFoot = false;
         footX = 0f;
         footZ = 0f;
@@ -278,6 +283,7 @@ public class GameEngine {
             offRoad = false;
             speed = 0f;
             inputLeft = inputRight = inputGas = inputBrake = false;
+            walkAxisX = walkAxisY = 0f;
             setMessage("回到车上，继续出发", 1.8f);
         } else {
             speed = 0f;
@@ -290,6 +296,7 @@ public class GameEngine {
             footYaw = 0f;
             nearCar = true;
             inputLeft = inputRight = inputGas = inputBrake = false;
+            walkAxisX = walkAxisY = 0f;
             setMessage("已下车：靠近物资自动拾取，回车站旁点「上车」", 3.0f);
         }
     }
@@ -298,14 +305,19 @@ public class GameEngine {
         offRoad = false;
         speed = 0f;
 
-        float mx = (inputRight ? 1f : 0f) - (inputLeft ? 1f : 0f);
-        // 屏幕前方是 -z：油门=前进，刹车=后退
-        float mz = (inputBrake ? 1f : 0f) - (inputGas ? 1f : 0f);
-        if (mx != 0f || mz != 0f) {
+        float mx = walkAxisX;
+        // 屏幕前方是 -z：轮盘向上（正 Y）代表前进
+        float mz = -walkAxisY;
+        if (mx == 0f && mz == 0f) {
+            // 兼容旧的按钮输入（无轮盘时）
+            mx = (inputRight ? 1f : 0f) - (inputLeft ? 1f : 0f);
+            mz = (inputBrake ? 1f : 0f) - (inputGas ? 1f : 0f);
             if (mx != 0f && mz != 0f) {
                 mx *= 0.70710678f;
                 mz *= 0.70710678f;
             }
+        }
+        if (mx != 0f || mz != 0f) {
             footYaw = (float) Math.toDegrees(Math.atan2(-mx, -mz));
             float nx = footX + mx * WALK_SPEED * dt;
             float nz = footZ + mz * WALK_SPEED * dt;

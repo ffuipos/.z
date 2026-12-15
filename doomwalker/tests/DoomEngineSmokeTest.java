@@ -123,6 +123,30 @@ public class DoomEngineSmokeTest {
         foot.inputRight = false;
         check(foot.footX > fx1, "foot right increases x");
 
+        // 轮盘输入：walkAxisX=右移，walkAxisY=前进（z 减小）
+        float rx0 = foot.footX;
+        float rz0 = foot.footZ;
+        foot.walkAxisX = 1f;
+        foot.walkAxisY = 0f;
+        for (int i = 0; i < 15; i++) foot.update(1f / 60f);
+        foot.walkAxisX = foot.walkAxisY = 0f;
+        check(foot.footX > rx0, "joystick right increases x");
+
+        foot.walkAxisX = 0f;
+        foot.walkAxisY = 1f;
+        float rz1 = foot.footZ;
+        for (int i = 0; i < 15; i++) foot.update(1f / 60f);
+        foot.walkAxisX = foot.walkAxisY = 0f;
+        check(foot.footZ < rz1 - 0.3f, "joystick up reduces z: " + foot.footZ);
+
+        // 斜向 45° 同时改变 x 和 z
+        foot.walkAxisX = 0.7071f;
+        foot.walkAxisY = 0.7071f;
+        float dx0 = foot.footX, dz0 = foot.footZ;
+        for (int i = 0; i < 15; i++) foot.update(1f / 60f);
+        foot.walkAxisX = foot.walkAxisY = 0f;
+        check(foot.footX > dx0 && foot.footZ < dz0, "joystick diagonal moves both axes");
+
         // 离车太远不能上车
         GameEngine far = new GameEngine();
         far.startNewRun();

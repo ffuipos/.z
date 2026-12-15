@@ -511,7 +511,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private void drawPlayer() {
         float px = engine.footX;
         float pz = engine.footZ;
-        boolean walking = engine.inputLeft || engine.inputRight || engine.inputGas || engine.inputBrake;
+        boolean walking = engine.inputLeft || engine.inputRight || engine.inputGas || engine.inputBrake
+                || engine.walkAxisX != 0f || engine.walkAxisY != 0f;
         float stride = walking ? (float) Math.sin(sceneTime * 10.5f) : 0f;
         float bobY = walking ? Math.abs((float) Math.sin(sceneTime * 10.5f)) * 0.035f : 0f;
         Matrix.setIdentityM(parent, 0);
