@@ -602,11 +602,18 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(parent, 0.43f, 1.27f, rightArmFwd, 0.17f, 0.62f, 0.22f, jacket, 0, 0, 0, false);
         part(parent, -0.43f, 0.93f, armFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
         part(parent, 0.43f, 0.93f, rightArmFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
-        // 围脖、头、橙色毛线帽
+        // 围脖
         part(parent, 0f, 1.62f, 0f, 0.38f, 0.10f, 0.32f, 0xFFD6C3A4, 0, 0, 0, false);
+        // 头
         drawSphere(parent, 0f, 1.80f, 0f, 0.30f, 0.31f, 0.30f, skin);
-        part(parent, 0f, 2.01f, 0f, 0.42f, 0.16f, 0.40f, cap, 0, 0, 0, false);
-        part(parent, 0f, 1.93f, 0.02f, 0.44f, 0.08f, 0.42f, 0xFF8F4520, 0, 0, 0, false);
+        // 眼睛（两颗深色小珠）
+        drawSphere(parent, -0.11f, 1.83f, -0.27f, 0.035f, 0.04f, 0.03f, 0xFF171210);
+        drawSphere(parent, 0.11f, 1.83f, -0.27f, 0.035f, 0.04f, 0.03f, 0xFF171210);
+        // 嘴巴
+        part(parent, 0f, 1.71f, -0.285f, 0.12f, 0.028f, 0.02f, 0xFF8A3B2A, 0, 0, 0, false);
+        // 贴合头部的毛线帽：球体帽 + 一圈翻边
+        drawSphere(parent, 0f, 2.04f, 0f, 0.32f, 0.24f, 0.32f, cap);
+        part(parent, 0f, 1.92f, 0f, 0.31f, 0.07f, 0.31f, 0xFF8F4520, 0, 0, 0, true);
     }
 
     private void drawZombie(float x, float z, float phase, float bob) {
