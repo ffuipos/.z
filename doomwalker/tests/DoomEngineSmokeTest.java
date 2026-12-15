@@ -299,6 +299,17 @@ public class DoomEngineSmokeTest {
         float rdist = (float) Math.sqrt(cdx * cdx + cdz * cdz);
         check(rdist <= 61f, "foot stays within 60m radius: " + rdist);
 
+        // 视角切换：第三/第一人称来回切换
+        GameEngine vp = new GameEngine();
+        vp.startNewRun();
+        check(!vp.firstPerson, "starts third person");
+        vp.requestToggleView();
+        vp.update(1f / 60f);
+        check(vp.firstPerson, "toggle to first person");
+        vp.requestToggleView();
+        vp.update(1f / 60f);
+        check(!vp.firstPerson, "toggle back to third person");
+
         // 耐久归零结束
         GameEngine d = new GameEngine();
         d.startNewRun();

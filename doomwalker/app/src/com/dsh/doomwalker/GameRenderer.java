@@ -179,8 +179,37 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawSky();
 
         float camX, camY, camZ, lookX, lookY, lookZ, fov;
-        if (engine.onFoot) {
-            // 步行：镜头绕角色旋转，朝向由手指滑动（camYaw）控制
+        if (engine.firstPerson && !engine.onFoot) {
+            // 驾驶第一人称：镜头在驾驶座，看向车头前方，随车身俯仰与颠簸
+            float fwx = engine.forwardX();
+            float fwz = engine.forwardZ();
+            double yawRad = Math.toRadians(engine.carYaw);
+            float cosY = (float) Math.cos(yawRad);
+            float sinY = (float) Math.sin(yawRad);
+            float speedNorm = Math.min(1f, engine.speed / 20f);
+            float bounce = (float) (Math.sin(sceneTime * 16f) * 0.045f
+                    + Math.sin(sceneTime * 7.3f) * 0.028f) * speedNorm;
+            float seatLx = -0.42f, seatLy = 1.52f, seatLz = -0.30f;
+            camX = engine.carX + seatLx * cosY + seatLz * sinY;
+            camY = seatLy + bounce;
+            camZ = engine.carZ - seatLx * sinY + seatLz * cosY;
+            lookX = camX + fwx * 30f;
+            lookY = camY + carPitch * 0.5f;
+            lookZ = camZ + fwz * 30f;
+            fov = 72f + Math.min(20f, engine.speed) * 0.15f;
+        } else if (engine.firstPerson && engine.onFoot) {
+            // 步行第一人称：镜头在角色眼睛，看向角色朝向
+            camX = engine.footX;
+            camY = 1.72f;
+            camZ = engine.footZ;
+            float fwx = -((float) Math.sin(Math.toRadians(engine.footYaw)));
+            float fwz = -((float) Math.cos(Math.toRadians(engine.footYaw)));
+            lookX = camX + fwx * 30f;
+            lookY = camY;
+            lookZ = camZ + fwz * 30f;
+            fov = 70f;
+        } else if (engine.onFoot) {
+            // 步行第三人称：镜头绕角色旋转，朝向由手指滑动（camYaw）控制
             float fx = engine.footX;
             float fz = engine.footZ;
             float a = (float) Math.toRadians(engine.camYaw);
@@ -194,7 +223,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             lookZ = fz - cosA * 4.4f;
             fov = 60f;
         } else {
-            // 驾驶：中等追尾视角，物品从雾中迎面靠近（透视放大），而不是高空平移
+            // 驾驶第三人称：中等追尾视角，物品从雾中迎面靠近（透视放大）
             float fwx = engine.forwardX();
             float fwz = engine.forwardZ();
             camX = engine.carX - fwx * 10.8f;
@@ -221,8 +250,15 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawGroundAndRoad();
         drawRoadsideProps();
         drawWorldItems();
-        drawCar();
-        if (engine.onFoot) drawPlayer();
+        if (engine.firstPerson && !engine.onFoot) {
+            drawFirstPersonInterior();
+        } else if (engine.firstPerson && engine.onFoot) {
+            drawCar();
+            drawFirstPersonHands();
+        } else {
+            drawCar();
+            if (engine.onFoot) drawPlayer();
+        }
 
         // 简单的 GL 错误检查（开发时发现着色器/缓冲问题）
         int err = GLES20.glGetError();
@@ -637,6 +673,45 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(null, x - 0.16f, 0.33f, z + swing, 0.17f, 0.65f, 0.18f, cloth, 0, 0, 0, false);
         part(null, x + 0.16f, 0.33f, z - swing, 0.17f, 0.65f, 0.18f, cloth, 0, 0, 0, false);
         part(null, x, 1.55f, z - 0.195f, 0.10f, 0.046f, 0.02f, 0xFFB33B2C, 0, 0, 0, false);
+    }
+
+    private void drawFirstPersonInterior() {
+        // 车内元素随车身矩阵（含俯仰/颠簸），第一人称下相对镜头固定
+        float speedNorm = Math.min(1f, engine.speed / 20f);
+        float bounce = (float) (Math.sin(sceneTime * 16f) * 0.045f
+                + Math.sin(sceneTime * 7.3f) * 0.028f) * speedNorm;
+        Matrix.setIdentityM(parent, 0);
+        Matrix.translateM(parent, 0, engine.carX, bounce, engine.carZ);
+        Matrix.rotateM(parent, 0, engine.carYaw, 0f, 1f, 0f);
+        Matrix.rotateM(parent, 0, carPitch, 1f, 0f, 0f);
+
+        // 引擎盖（车头，延伸到前方，屏幕下方可见）
+        part(parent, 0f, 1.08f, -1.70f, 1.90f, 0.09f, 1.45f, 0xFFA04A24, 0, 0, 0, false);
+        part(parent, 0f, 1.04f, -2.30f, 1.95f, 0.06f, 0.22f, 0xFF8A3F1E, 0, 0, 0, false);
+        // 挡风玻璃 A 柱（屏幕两侧）+ 上沿
+        part(parent, -0.30f, 1.52f, -1.35f, 0.10f, 0.50f, 0.12f, 0xFF2A2420, 0, 0, 8f, false);
+        part(parent, 0.30f, 1.52f, -1.35f, 0.10f, 0.50f, 0.12f, 0xFF2A2420, 0, 0, -8f, false);
+        part(parent, 0f, 1.58f, -0.62f, 1.40f, 0.06f, 0.14f, 0xFF2A2420, 0, 0, 0, false);
+        // 仪表盘台（引擎盖后端）
+        part(parent, 0f, 1.12f, -1.15f, 1.60f, 0.12f, 0.42f, 0xFF1E1A17, 0, 0, 0, false);
+        // 方向盘（左舵，屏幕下方，圆盘 + 中心 + 辐条）
+        part(parent, -0.42f, 1.40f, -0.70f, 0.38f, 0.05f, 0.38f, 0xFF3A2E26, 24f, 0, 0, true);
+        part(parent, -0.42f, 1.40f, -0.66f, 0.13f, 0.13f, 0.11f, 0xFF1D1A17, 0, 0, 0, false);
+        part(parent, -0.42f, 1.40f, -0.70f, 0.33f, 0.04f, 0.04f, 0xFF1D1A17, 0, 0, 0, false);
+        part(parent, -0.42f, 1.40f, -0.70f, 0.04f, 0.33f, 0.04f, 0xFF1D1A17, 0, 0, 0, false);
+    }
+
+    private void drawFirstPersonHands() {
+        if (engine.attackT <= 0f) return;
+        // 挥击时镜头下方出现拳头，沿角色朝向向前伸出
+        float t = 1f - engine.attackT / 0.28f;
+        float reach = (float) Math.sin(t * Math.PI) * 0.45f;
+        float fwx = -((float) Math.sin(Math.toRadians(engine.footYaw)));
+        float fwz = -((float) Math.cos(Math.toRadians(engine.footYaw)));
+        float hx = engine.footX + fwx * (0.5f + reach);
+        float hz = engine.footZ + fwz * (0.5f + reach);
+        part(null, hx, 1.42f, hz, 0.16f, 0.16f, 0.18f, 0xFFD7A377, 0, 0, 0, false);
+        part(null, hx, 1.32f, hz + fwz * 0.05f, 0.14f, 0.20f, 0.14f, 0xFF3F7283, 0, 0, 0, false);
     }
 
     private void drawCar() {

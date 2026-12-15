@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.3.8";
+    private String versionName = "0.4.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -48,6 +48,7 @@ public class HudView extends View {
     private float modeR, modeX, modeY;
     private float joyBaseX, joyBaseY, joyR, joyKnobX, joyKnobY;
     private float attackR, attackX, attackY;
+    private float viewR, viewX, viewY;
     private boolean lastOnFoot;
 
     private final RectF menuPanel = new RectF();
@@ -69,9 +70,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.3.8";
+            if (versionName == null) versionName = "0.4.0";
         } catch (Exception ignored) {
-            versionName = "0.3.8";
+            versionName = "0.4.0";
         }
         setFocusable(true);
         setClickable(true);
@@ -109,6 +110,9 @@ public class HudView extends View {
         attackR = dp(40f);
         attackX = w - dp(70f);
         attackY = h - dp(68f);
+        viewR = dp(24f);
+        viewX = w - dp(70f);
+        viewY = h - dp(112f);
 
         float mw = Math.min(dp(520f), w - dp(32f));
         float mh = Math.min(dp(300f), h - dp(24f));
@@ -252,6 +256,8 @@ public class HudView extends View {
         }
         // 下车/上车
         drawModeButton(c, foot, engine.nearCar);
+        // 视角切换
+        drawViewButton(c);
     }
 
     private void drawOver(Canvas c) {
@@ -387,6 +393,19 @@ public class HudView extends View {
         c.drawCircle(cx, cy, r, p);
         drawText(c, foot ? "上车" : "下车", cx, cy + dp(4.5f), 12f,
                 enabled ? C_TEXT : 0x997F7466, Paint.Align.CENTER, true);
+    }
+
+    private void drawViewButton(Canvas c) {
+        float cx = viewX, cy = viewY, r = viewR;
+        boolean fp = engine.firstPerson;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(fp ? 0xCC2A5D42 : 0x991B1512);
+        c.drawCircle(cx, cy, r, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.6f));
+        p.setColor(fp ? 0xCC9CE287 : 0x88FFBA75);
+        c.drawCircle(cx, cy, r, p);
+        drawText(c, fp ? "1P" : "3P", cx, cy + dp(4f), 11f, C_TEXT, Paint.Align.CENTER, true);
     }
 
     private void drawRectButton(Canvas c, RectF r, String label, boolean primary) {
@@ -581,6 +600,10 @@ public class HudView extends View {
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             if (hit(x, y, modeX, modeY, modeR)) {
                 engine.requestToggleVehicle();
+                return true;
+            }
+            if (hit(x, y, viewX, viewY, viewR)) {
+                engine.requestToggleView();
                 return true;
             }
             if (engine.onFoot && hit(x, y, attackX, attackY, attackR)) {

@@ -86,11 +86,14 @@ public class GameEngine {
     // 步行轮盘输入（-1..1 的连续方向向量），由 HUD 虚拟摇杆写入
     public volatile float walkAxisX;
     public volatile float walkAxisY;
+    // 视角模式：false=第三人称，true=第一人称
+    public volatile boolean firstPerson;
 
     private volatile boolean startRequested;
     private volatile boolean menuRequested;
     private volatile boolean toggleVehicleRequested;
     private volatile boolean attackRequested;
+    private volatile boolean toggleViewRequested;
 
     private float nextWreckAt;
     private float nextZombieAt;
@@ -102,6 +105,7 @@ public class GameEngine {
     public void requestMenu() { menuRequested = true; }
     public void requestToggleVehicle() { toggleVehicleRequested = true; }
     public void requestAttack() { attackRequested = true; }
+    public void requestToggleView() { toggleViewRequested = true; }
 
     public boolean consumeStartRequest() {
         boolean b = startRequested;
@@ -148,6 +152,8 @@ public class GameEngine {
         attackCooldown = 0f;
         toggleVehicleRequested = false;
         attackRequested = false;
+        toggleViewRequested = false;
+        firstPerson = false;
         items.clear();
         // 开局在前方布置一小组可读的遭遇
         addItem(ITEM_WRECK, -1.9f, -62f);
@@ -181,6 +187,8 @@ public class GameEngine {
         attackCooldown = 0f;
         toggleVehicleRequested = false;
         attackRequested = false;
+        toggleViewRequested = false;
+        firstPerson = false;
         carX = 0f;
         carZ = 0f;
         carYaw = 0f;
@@ -239,6 +247,10 @@ public class GameEngine {
         if (toggleVehicleRequested) {
             toggleVehicleRequested = false;
             toggleVehicle();
+        }
+        if (toggleViewRequested) {
+            toggleViewRequested = false;
+            firstPerson = !firstPerson;
         }
         runTime += dt;
 
