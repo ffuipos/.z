@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.3.6";
+    private String versionName = "0.3.7";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -69,9 +69,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.3.6";
+            if (versionName == null) versionName = "0.3.7";
         } catch (Exception ignored) {
-            versionName = "0.3.6";
+            versionName = "0.3.7";
         }
         setFocusable(true);
         setClickable(true);
