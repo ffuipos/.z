@@ -245,6 +245,12 @@ public class GameEngine {
         return rnd.nextBoolean() ? x : -x;
     }
 
+    /** 废弃车分布在公路两侧/荒原，避开车道中心，不挡路。 */
+    private float wreckX() {
+        float x = 6f + rnd.nextFloat() * 14f;
+        return rnd.nextBoolean() ? x : -x;
+    }
+
     private float aheadZ() {
         // 沿当前前进方向，在车前方 205~235 处生成
         return carZ + forwardZ() * (140f + rnd.nextFloat() * 30f);
@@ -407,14 +413,11 @@ public class GameEngine {
                 else if (!hitsCar(footX, nz)) nx = footX;
                 else { nx = footX; nz = footZ; }
             }
-            // 圆形活动范围：以车为圆心，超出则拉回边界（不再有前后不对称的空气墙）
-            float cdx = nx - carX;
-            float cdz = nz - carZ;
-            float cd = (float) Math.sqrt(cdx * cdx + cdz * cdz);
-            if (cd > FOOT_RADIUS) {
-                nx = carX + cdx / cd * FOOT_RADIUS;
-                nz = carZ + cdz / cd * FOOT_RADIUS;
-            }
+            // 取消离车距离限制，只留很宽的世界边界，角色可在废土上自由探索
+            if (nx > 150f) nx = 150f;
+            if (nx < -150f) nx = -150f;
+            if (nz > 500f) nz = 500f;
+            if (nz < -500f) nz = -500f;
             footX = nx;
             footZ = nz;
         }
@@ -509,7 +512,7 @@ public class GameEngine {
 
     private void spawnAhead() {
         if (distance >= nextWreckAt) {
-            addItem(ITEM_WRECK, laneX(), aheadZ());
+            addItem(ITEM_WRECK, wreckX(), aheadZ());
             nextWreckAt = distance + 26f + rnd.nextFloat() * 22f;
         }
         if (distance >= nextZombieAt) {
@@ -564,10 +567,12 @@ public class GameEngine {
                         continue;
                     case ITEM_WRECK:
                         health -= 20f;
-                        speed *= 0.50f;
+                        speed *= 0.25f;
                         hitFlash = 0.55f;
-                        setMessage("撞上废车残骸！车体受损", 2.0f);
-                        items.remove(i);
+                        setMessage("撞上废弃汽车！车体受损", 2.0f);
+                        // 实体障碍：废弃车不消失，车被挡回一点
+                        carX -= forwardX() * 2.6f;
+                        carZ -= forwardZ() * 2.6f;
                         continue;
                     default:
                         break;

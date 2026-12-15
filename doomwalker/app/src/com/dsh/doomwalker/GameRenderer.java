@@ -618,16 +618,36 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         Matrix.setIdentityM(parent, 0);
         Matrix.translateM(parent, 0, x, 0f, z);
         Matrix.rotateM(parent, 0, rotY, 0f, 1f, 0f);
-        part(parent, 0f, 0.62f * scale, 0f, 2.0f * scale, 0.52f * scale, 4.0f * scale, 0xFF5E3B2A, 0, 0, 0, false);
-        part(parent, 0f, 1.10f * scale, 0.2f * scale, 1.55f * scale, 0.55f * scale, 1.8f * scale, 0xFF3E332B, 0, 0, 0, false);
-        part(parent, 0f, 1.40f * scale, 0.2f * scale, 1.3f * scale, 0.16f * scale, 1.5f * scale, 0xFF221C18, 0, 0, 0, false);
+        float s = scale;
+        // 锈蚀废弃汽车：底盘 + 车身 + 引擎盖 + 驾驶舱 + 车窗 + 凹陷车顶 + 后备箱 + 保险杠 + 轮子
+        // 底盘
+        part(parent, 0f, 0.42f * s, 0f, 1.85f * s, 0.26f * s, 4.0f * s, 0xFF241B15, 0, 0, 0, false);
+        // 车身主体
+        part(parent, 0f, 0.72f * s, 0.05f * s, 1.85f * s, 0.40f * s, 3.6f * s, 0xFF6B4A32, 0, 0, 0, false);
+        // 引擎盖
+        part(parent, 0f, 0.90f * s, -1.32f * s, 1.70f * s, 0.18f * s, 1.05f * s, 0xFF8A5A38, 0, 0, 0, false);
+        // 驾驶舱（中部凸起）
+        part(parent, 0f, 1.06f * s, 0.45f * s, 1.55f * s, 0.50f * s, 1.55f * s, 0xFF6B4A32, 0, 0, 0, false);
+        // 前挡风 + 后窗（深色破玻璃）
+        part(parent, 0f, 1.10f * s, -0.10f * s, 1.35f * s, 0.30f * s, 0.08f * s, 0xFF1A2328, 0, 0, 0, false);
+        part(parent, 0f, 1.10f * s, 1.00f * s, 1.35f * s, 0.30f * s, 0.08f * s, 0xFF1A2328, 0, 0, 0, false);
+        // 凹陷车顶
+        part(parent, 0f, 1.32f * s, 0.45f * s, 1.42f * s, 0.10f * s, 1.45f * s, 0xFF8A5A38, 0, 0, 0, false);
+        // 后备箱
+        part(parent, 0f, 0.84f * s, 1.58f * s, 1.70f * s, 0.24f * s, 0.85f * s, 0xFF8A5A38, 0, 0, 0, false);
+        // 保险杠
+        part(parent, 0f, 0.46f * s, -1.95f * s, 1.95f * s, 0.20f * s, 0.14f * s, 0xFF2A211A, 0, 0, 0, false);
+        part(parent, 0f, 0.46f * s, 1.95f * s, 1.95f * s, 0.20f * s, 0.14f * s, 0xFF2A211A, 0, 0, 0, false);
+        // 四个轮子
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
-                part(parent, sx * 0.92f * scale, 0.38f * scale, sz * 1.28f * scale,
-                        0.38f * scale, 0.24f * scale, 0.38f * scale, 0xFF161412, 0, 0, 90f, true);
+                part(parent, sx * 0.95f * s, 0.34f * s, sz * 1.30f * s, 0.34f * s, 0.22f * s, 0.34f * s, 0xFF141210, 0, 0, 90f, true);
+                part(parent, sx * 1.02f * s, 0.34f * s, sz * 1.30f * s, 0.15f * s, 0.15f * s, 0.15f * s, 0xFF5A5148, 0, 0, 90f, true);
             }
         }
-        part(parent, 0f, 0.47f * scale, -2.02f * scale, 2.1f * scale, 0.2f * scale, 0.2f * scale, 0xFF2A2421, 0, 0, 0, false);
+        // 锈斑/破损
+        part(parent, 0.45f * s, 0.95f * s, -0.7f * s, 0.5f * s, 0.14f * s, 0.6f * s, 0xFF7A4A28, 0, 0, 18f, false);
+        part(parent, -0.5f * s, 0.90f * s, 1.1f * s, 0.42f * s, 0.10f * s, 0.5f * s, 0xFF5A3A20, 0, 0, -14f, false);
     }
 
     private void drawWorldItems() {

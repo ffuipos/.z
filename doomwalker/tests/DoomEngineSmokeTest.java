@@ -84,6 +84,7 @@ public class DoomEngineSmokeTest {
         w.update(1f / 60f);
         check(w.health < hp - 10f, "wreck damages car: " + w.health);
         check(w.speed < 30f, "wreck slows car");
+        check(w.items.size() == 1, "wreck stays solid (not removed)");
 
         // 撞丧尸计击杀
         GameEngine z = new GameEngine();
@@ -315,7 +316,7 @@ public class DoomEngineSmokeTest {
         cam.walkAxisY = 0f;
         check(cam.footX < camX0, "camYaw 90 makes forward go -x: " + cam.footX);
 
-        // 圆形活动范围：角色最多离车约 60 米，不会撞到"空气墙"
+        // 已取消距离限制：角色能走到离车超过 60 米
         GameEngine range = new GameEngine();
         range.startNewRun();
         range.requestToggleVehicle();
@@ -326,7 +327,7 @@ public class DoomEngineSmokeTest {
         float cdx = range.footX - range.carX;
         float cdz = range.footZ - range.carZ;
         float rdist = (float) Math.sqrt(cdx * cdx + cdz * cdz);
-        check(rdist <= 61f, "foot stays within 60m radius: " + rdist);
+        check(rdist > 61f, "no distance limit, foot walks beyond 60m: " + rdist);
 
         // 视角切换：第三/第一人称来回切换
         GameEngine vp = new GameEngine();
