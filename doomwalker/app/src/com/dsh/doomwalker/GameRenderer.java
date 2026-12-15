@@ -88,8 +88,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     private int hPos, hNormal, hVP, hModel, hCamPos, hColor, hLightDir, hFogColor, hFogNear, hFogFar;
     private int hSkyPos, hSkyTop, hSkyBottom, hSkySunColor, hSkySunPos;
 
-    private int cubeVbo, cylinderVbo, skyVbo;
-    private int cubeCount, cylinderCount;
+    private int cubeVbo, cylinderVbo, sphereVbo, skyVbo;
+    private int cubeCount, cylinderCount, sphereCount;
 
     private float aspect = 1.7f;
     private final float[] proj = new float[16];
@@ -111,7 +111,8 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
-        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glClearColor(FOG_R, FOG_G, FOG_B, 1f);
 
         mainProgram = buildProgram(MAIN_VS, MAIN_FS);
@@ -135,9 +136,11 @@ public class GameRenderer implements GLSurfaceView.Renderer {
 
         cubeVbo = uploadMesh(buildCube());
         cylinderVbo = uploadMesh(buildCylinder());
+        sphereVbo = uploadMesh(buildSphere());
         skyVbo = uploadMesh(buildSkyQuad());
         cubeCount = 36;
-        cylinderCount = 96;
+        cylinderCount = 240;
+        sphereCount = 1080;
         lastNanos = 0L;
     }
 
@@ -277,9 +280,9 @@ public class GameRenderer implements GLSurfaceView.Renderer {
     }
 
     private FloatBuffer buildCylinder() {
-        int sides = 8;
+        int sides = 20;
         float radius = 1f, half = 0.5f;
-        FloatBuffer b = emptyBuffer(96 * 6);
+        FloatBuffer b = emptyBuffer(sides * 12 * 6);
         // 侧面：每段两个三角形
         for (int i = 0; i < sides; i++) {
             double a0 = i * Math.PI * 2.0 / sides;
@@ -313,6 +316,33 @@ public class GameRenderer implements GLSurfaceView.Renderer {
                     put(b, x1, y, z1, 0, ny, 0);
                     put(b, x0, y, z0, 0, ny, 0);
                 }
+            }
+        }
+        b.position(0);
+        return b;
+    }
+
+    private FloatBuffer buildSphere() {
+        int lat = 10, lon = 18;
+        FloatBuffer b = emptyBuffer(lat * lon * 6 * 6);
+        for (int i = 0; i < lat; i++) {
+            double t0 = Math.PI * i / lat;
+            double t1 = Math.PI * (i + 1) / lat;
+            float y0 = (float) Math.cos(t0), y1 = (float) Math.cos(t1);
+            float r0 = (float) Math.sin(t0), r1 = (float) Math.sin(t1);
+            for (int j = 0; j < lon; j++) {
+                double p0 = Math.PI * 2.0 * j / lon;
+                double p1 = Math.PI * 2.0 * (j + 1) / lon;
+                float x00 = (float) (r0 * Math.cos(p0)), z00 = (float) (r0 * Math.sin(p0));
+                float x01 = (float) (r0 * Math.cos(p1)), z01 = (float) (r0 * Math.sin(p1));
+                float x10 = (float) (r1 * Math.cos(p0)), z10 = (float) (r1 * Math.sin(p0));
+                float x11 = (float) (r1 * Math.cos(p1)), z11 = (float) (r1 * Math.sin(p1));
+                put(b, x00, y0, z00, x00, y0, z00);
+                put(b, x10, y1, z10, x10, y1, z10);
+                put(b, x11, y1, z11, x11, y1, z11);
+                put(b, x00, y0, z00, x00, y0, z00);
+                put(b, x11, y1, z11, x11, y1, z11);
+                put(b, x01, y0, z01, x01, y0, z01);
             }
         }
         b.position(0);
@@ -485,7 +515,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             if (Math.abs(it.z - focusZ) > 245f) continue;
             float bob = (float) Math.sin(sceneTime * 3.2f + it.phase) * 0.10f;
             if (it.type == GameEngine.ITEM_FUEL) {
-                part(null, it.x, 0.72f + bob, it.z, 0.55f, 0.80f, 0.38f, 0xFFB8442A, 0, 0, 0, false);
+                part(null, it.x, 0.66f + bob, it.z, 0.42f, 0.48f, 0.42f, 0xFFB8442A, 0, 0, 0, true);
                 part(null, it.x, 1.14f + bob, it.z, 0.40f, 0.12f, 0.30f, 0xFF3B2A20, 0, 0, 0, false);
                 part(null, it.x, 1.28f + bob, it.z - 0.10f, 0.28f, 0.16f, 0.10f, 0xFF2B231D, 0, 0, 0, false);
                 part(null, it.x, 2.45f + bob, it.z, 0.26f, 0.38f, 0.26f, 0xFFFFD15A,
@@ -540,7 +570,12 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         int dark = 0xFF1D1A17;
 
         // 地面影子
-        part(parent, 0f, 0.055f, 0f, 1.18f, 0.02f, 1.10f, 0xFF100C0A, 0, 0, 0, false);
+        // 椭圆软影子：压扁圆柱 + 半透明，随角色朝向
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, 0f, 0.03f, 0f);
+        Matrix.scaleM(model, 0, 0.82f, 0.02f, 1.08f);
+        Matrix.multiplyMM(composed, 0, parent, 0, model, 0);
+        drawMeshA(cylinderVbo, cylinderCount, composed, 0x000000, 0.32f);
 
         float legFwd = stride * 0.22f;
         float armFwd = -legFwd * 0.78f;
@@ -569,7 +604,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         part(parent, 0.43f, 0.93f, rightArmFwd, 0.15f, 0.16f, 0.18f, skin, 0, 0, 0, false);
         // 围脖、头、橙色毛线帽
         part(parent, 0f, 1.62f, 0f, 0.38f, 0.10f, 0.32f, 0xFFD6C3A4, 0, 0, 0, false);
-        part(parent, 0f, 1.80f, 0f, 0.38f, 0.34f, 0.36f, skin, 0, 0, 0, false);
+        drawSphere(parent, 0f, 1.80f, 0f, 0.30f, 0.31f, 0.30f, skin);
         part(parent, 0f, 2.01f, 0f, 0.42f, 0.16f, 0.40f, cap, 0, 0, 0, false);
         part(parent, 0f, 1.93f, 0.02f, 0.44f, 0.08f, 0.42f, 0xFF8F4520, 0, 0, 0, false);
     }
@@ -579,7 +614,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         int skin = 0xFF7A8F5B;
         int cloth = 0xFF4B5141;
         part(null, x, 1.02f, z, 0.54f, 0.74f, 0.34f, cloth, 0, 0, swing * 18f, false);
-        part(null, x, 1.56f, z - 0.03f, 0.36f, 0.36f, 0.32f, skin, 0, 0, 0, false);
+        drawSphere(null, x, 1.58f, z - 0.03f, 0.29f, 0.30f, 0.28f, skin);
         part(null, x - 0.19f, 1.02f, z - 0.34f, 0.16f, 0.66f, 0.16f, skin, -18f, 0, 0, false);
         part(null, x + 0.19f, 1.02f, z - 0.34f, 0.16f, 0.66f, 0.16f, skin, -18f, 0, 0, false);
         part(null, x - 0.16f, 0.33f, z + swing, 0.17f, 0.65f, 0.18f, cloth, 0, 0, 0, false);
@@ -623,7 +658,7 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         // 车顶行李架和备用油桶
         part(parent, 0.62f, 1.98f, 0.35f, 0.10f, 0.14f, 1.80f, 0xFF221C18, 0, 0, 0, false);
         part(parent, -0.62f, 1.98f, 0.35f, 0.10f, 0.14f, 1.80f, 0xFF221C18, 0, 0, 0, false);
-        part(parent, 0.06f, 2.08f, 0.34f, 0.48f, 0.42f, 0.62f, 0xFF7A3424, 0, 0, 0, false);
+        part(parent, 0.06f, 2.08f, 0.34f, 0.34f, 0.32f, 0.34f, 0xFF7A3424, 0, 0, 0, true);
         part(parent, 0.06f, 2.36f, 0.34f, 0.30f, 0.10f, 0.40f, 0xFF2D231D, 0, 0, 0, false);
         // 四个轮子
         for (int sx = -1; sx <= 1; sx += 2) {
@@ -655,10 +690,27 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         drawMesh(cylinder ? cylinderVbo : cubeVbo, cylinder ? cylinderCount : cubeCount, m, color);
     }
 
+    private void drawSphere(float[] par, float lx, float ly, float lz,
+                            float sx, float sy, float sz, int color) {
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, lx, ly, lz);
+        Matrix.scaleM(model, 0, sx, sy, sz);
+        float[] m = model;
+        if (par != null) {
+            Matrix.multiplyMM(composed, 0, par, 0, model, 0);
+            m = composed;
+        }
+        drawMesh(sphereVbo, sphereCount, m, color);
+    }
+
     private void drawMesh(int vbo, int count, float[] m, int color) {
+        drawMeshA(vbo, count, m, color, 1f);
+    }
+
+    private void drawMeshA(int vbo, int count, float[] m, int color, float alpha) {
         GLES20.glUniformMatrix4fv(hModel, 1, false, m, 0);
         GLES20.glUniform4f(hColor, ((color >> 16) & 255) / 255f, ((color >> 8) & 255) / 255f,
-                (color & 255) / 255f, 1f);
+                (color & 255) / 255f, alpha);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo);
         GLES20.glEnableVertexAttribArray(hPos);
         GLES20.glVertexAttribPointer(hPos, 3, GLES20.GL_FLOAT, false, 24, 0);
