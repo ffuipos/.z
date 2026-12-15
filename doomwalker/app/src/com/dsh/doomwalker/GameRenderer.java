@@ -681,6 +681,23 @@ public class GameRenderer implements GLSurfaceView.Renderer {
                 part(null, it.x, 0.52f + bob, it.z - 0.22f, 0.10f, 0.40f, 0.03f, 0xFFD23A30, 0, 0, 0, false);
                 part(null, it.x, 2.30f + bob, it.z, 0.28f, 0.42f, 0.28f, 0xFF5BB8FF,
                         sceneTime * 120f, 0, 0, false);
+            } else if (it.type == GameEngine.ITEM_FOOD) {
+                // 食物：铁皮罐头（横躺）+ 金色信标
+                part(null, it.x, 0.42f + bob, it.z, 0.30f, 0.38f, 0.58f, 0xFFB04428, 0, 0, 0, false);
+                part(null, it.x, 0.42f + bob, it.z + 0.28f, 0.14f, 0.40f, 0.02f, 0xFFD8B45C, 0, 0, 0, false);
+                part(null, it.x, 2.05f + bob, it.z, 0.24f, 0.36f, 0.24f, 0xFFFFC14F,
+                        sceneTime * 110f + it.phase, 0, 0, false);
+                part(null, it.x, 2.05f + bob, it.z, 0.12f, 0.44f, 0.12f, 0xFFFFE69A,
+                        -sceneTime * 120f, 0, 0, false);
+            } else if (it.type == GameEngine.ITEM_WATER) {
+                // 水：蓝色水瓶（立着）+ 青色信标
+                part(null, it.x, 0.48f + bob, it.z, 0.34f, 0.64f, 0.34f, 0xFF5FB8E8, 0, 0, 0, false);
+                part(null, it.x, 0.14f + bob, it.z, 0.34f, 0.08f, 0.34f, 0xFF3B8BB8, 0, 0, 0, false);
+                part(null, it.x, 0.84f + bob, it.z, 0.18f, 0.08f, 0.18f, 0xFFD8D8D0, 0, 0, 0, false);
+                part(null, it.x, 2.30f + bob, it.z, 0.26f, 0.40f, 0.26f, 0xFF4FC9E8,
+                        sceneTime * 115f + it.phase, 0, 0, false);
+                part(null, it.x, 2.30f + bob, it.z, 0.12f, 0.48f, 0.12f, 0xFF9CE9F7,
+                        -sceneTime * 125f, 0, 0, false);
             } else {
                 drawZombie(it.x, it.z, it.phase, bob);
             }

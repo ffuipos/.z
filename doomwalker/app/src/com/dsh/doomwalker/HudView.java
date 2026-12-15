@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.6.1";
+    private String versionName = "0.7.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -49,6 +49,8 @@ public class HudView extends View {
     private float joyBaseX, joyBaseY, joyR, joyKnobX, joyKnobY;
     private float attackR, attackX, attackY;
     private float viewR, viewX, viewY;
+    private float eatR, eatX, eatY;
+    private float drinkR, drinkX, drinkY;
     private boolean lastOnFoot;
 
     private final RectF menuPanel = new RectF();
@@ -70,9 +72,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.6.1";
+            if (versionName == null) versionName = "0.7.0";
         } catch (Exception ignored) {
-            versionName = "0.6.1";
+            versionName = "0.7.0";
         }
         setFocusable(true);
         setClickable(true);
@@ -113,6 +115,12 @@ public class HudView extends View {
         viewR = dp(24f);
         viewX = w - dp(70f);
         viewY = h - dp(112f);
+        eatR = dp(22f);
+        eatX = w - dp(190f);
+        eatY = h - dp(88f);
+        drinkR = dp(22f);
+        drinkX = w - dp(136f);
+        drinkY = h - dp(88f);
 
         float mw = Math.min(dp(520f), w - dp(32f));
         float mh = Math.min(dp(300f), h - dp(24f));
@@ -191,7 +199,7 @@ public class HudView extends View {
             c.drawColor(Color.argb(a, 255, 40, 30));
         }
 
-        float left = dp(12f), top = dp(10f), ph = dp(70f);
+        float left = dp(12f), top = dp(10f), ph = dp(122f);
         float leftW = Math.min(dp(320f), Math.max(dp(190f), w * 0.38f));
         tmp.set(left, top, left + leftW, top + ph);
         drawPanel(c, tmp, 13f, C_PANEL, C_BORDER);
@@ -234,11 +242,29 @@ public class HudView extends View {
             drawText(c, (int) Math.max(0f, engine.health) + "%", rx + rightW - dp(12f), top + dp(45f), 10f,
                     C_GREEN, Paint.Align.RIGHT, false);
         }
+        // 饥饿/口渴（生存）条：满值 100，低于 30 时条和数字变红提示
+        drawBar(c, rx + dp(12f), top + dp(78f), rightW - dp(24f), dp(9f),
+                engine.hunger / GameEngine.HUNGER_MAX,
+                engine.hunger > 30f ? 0xFFE8B45C : 0xFFFF6B5B);
+        drawText(c, "饱食", rx + dp(12f), top + dp(72f), 10f, C_DIM, Paint.Align.LEFT, false);
+        drawText(c, (int) Math.max(0f, engine.hunger) + "%",
+                rx + rightW - dp(12f), top + dp(72f), 10f,
+                engine.hunger > 30f ? C_AMBER : C_RED, Paint.Align.RIGHT, false);
+        drawBar(c, rx + dp(12f), top + dp(105f), rightW - dp(24f), dp(9f),
+                engine.thirst / GameEngine.THIRST_MAX,
+                engine.thirst > 30f ? 0xFF7CC8F0 : 0xFFFF6B5B);
+        drawText(c, "口渴", rx + dp(12f), top + dp(99f), 10f, C_DIM, Paint.Align.LEFT, false);
+        drawText(c, (int) Math.max(0f, engine.thirst) + "%",
+                rx + rightW - dp(12f), top + dp(99f), 10f,
+                engine.thirst > 30f ? C_AMBER : C_RED, Paint.Align.RIGHT, false);
 
         if (engine.messageT > 0f && engine.message != null && !engine.message.isEmpty()) {
             drawPill(c, engine.message, w / 2f, top + ph + dp(24f), 0xD9140F0C, C_BORDER, C_TEXT);
         }
-        if (engine.offRoad) {
+        if (engine.hunger <= 20f || engine.thirst <= 20f) {
+            drawPill(c, "又饿又渴！快下车找食物和水", w / 2f, top + ph + dp(54f),
+                    0xD93A1612, 0xCCFF6B5B, 0xFFFFD7D1);
+        } else if (engine.offRoad) {
             drawPill(c, "已冲出公路！正在减速并损伤底盘", w / 2f, top + ph + dp(54f),
                     0xD93A1612, 0xCCFF6B5B, 0xFFFFD7D1);
         }
@@ -256,6 +282,7 @@ public class HudView extends View {
             // 步行：虚拟轮盘控制 360° 移动
             drawJoystick(c);
             drawAttackButton(c);
+            drawEatDrinkButtons(c);
         } else {
             drawSteerButton(c, leftX, steerY, steerR, -1, leftPointer >= 0, "左转");
             drawSteerButton(c, rightX, steerY, steerR, 1, rightPointer >= 0, "右转");
@@ -398,6 +425,34 @@ public class HudView extends View {
         c.drawCircle(attackX, attackY, attackR, p);
         drawText(c, "攻击", attackX, attackY + dp(6f), 16f,
                 ready ? C_TEXT : 0x99B0655A, Paint.Align.CENTER, true);
+    }
+
+    /** 吃/喝按钮（仅步行时显示），按钮上直接显示背包里的食物/水数量。 */
+    private void drawEatDrinkButtons(Canvas c) {
+        // 吃（罐头）
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(engine.foodStock > 0 && engine.hunger < GameEngine.HUNGER_MAX ? 0xCC6B4A2B : 0x991B1512);
+        c.drawCircle(eatX, eatY, eatR, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.6f));
+        p.setColor(engine.foodStock > 0 ? 0xFFFFD28A : 0x557F7466);
+        c.drawCircle(eatX, eatY, eatR, p);
+        drawText(c, "吃", eatX, eatY + dp(3f), 11f,
+                engine.foodStock > 0 ? C_TEXT : 0x997F7466, Paint.Align.CENTER, true);
+        drawText(c, "x" + engine.foodStock, eatX, eatY + eatR + dp(13f), 9f,
+                engine.foodStock > 0 ? C_AMBER : 0x667F7466, Paint.Align.CENTER, false);
+        // 喝（水瓶）
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(engine.waterStock > 0 && engine.thirst < GameEngine.THIRST_MAX ? 0xCC2A4A5D : 0x991B1512);
+        c.drawCircle(drinkX, drinkY, drinkR, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.6f));
+        p.setColor(engine.waterStock > 0 ? 0xFF7CC8F0 : 0x557F7466);
+        c.drawCircle(drinkX, drinkY, drinkR, p);
+        drawText(c, "喝", drinkX, drinkY + dp(3f), 11f,
+                engine.waterStock > 0 ? C_TEXT : 0x997F7466, Paint.Align.CENTER, true);
+        drawText(c, "x" + engine.waterStock, drinkX, drinkY + eatR + dp(13f), 9f,
+                engine.waterStock > 0 ? C_AMBER : 0x667F7466, Paint.Align.CENTER, false);
     }
 
     private void drawModeButton(Canvas c, boolean foot, boolean nearCar) {
@@ -627,6 +682,14 @@ public class HudView extends View {
             }
             if (engine.onFoot && hit(x, y, attackX, attackY, attackR)) {
                 engine.requestAttack();
+                return true;
+            }
+            if (engine.onFoot && hit(x, y, eatX, eatY, eatR)) {
+                engine.requestEat();
+                return true;
+            }
+            if (engine.onFoot && hit(x, y, drinkX, drinkY, drinkR)) {
+                engine.requestDrink();
                 return true;
             }
             if (engine.onFoot && joyPointerId < 0 && hit(x, y, joyBaseX, joyBaseY, joyR * 1.4f)) {

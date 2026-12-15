@@ -367,6 +367,144 @@ public class DoomEngineSmokeTest {
         d.update(1f / 60f);
         check(d.state == GameEngine.STATE_OVER, "over when health reaches zero");
         check(d.bestDistance >= 0, "best distance tracked");
+
+        // ===== 生存：饥饿/口渴/食物/水 =====
+        // 开局自带食物和水各 1
+        GameEngine s = new GameEngine();
+        s.startNewRun();
+        check(s.hunger == GameEngine.HUNGER_MAX, "starts full hunger");
+        check(s.thirst == GameEngine.THIRST_MAX, "starts full thirst");
+        check(s.foodStock == 1 && s.waterStock == 1, "starts with 1 food, 1 water");
+
+        // 随时间消耗；口渴比饥饿快
+        float hunger0 = s.hunger;
+        float thirst0 = s.thirst;
+        for (int i = 0; i < 120; i++) s.update(1f / 60f);
+        check(s.hunger < hunger0, "hunger drains over time: " + s.hunger);
+        check(s.thirst < thirst0, "thirst drains over time: " + s.thirst);
+
+        // 吃/喝恢复并消耗库存
+        s.hunger = 30f;
+        s.thirst = 20f;
+        s.requestEat();
+        s.requestDrink();
+        s.update(1f / 60f);
+        check(s.hunger > 65f, "eat restores hunger: " + s.hunger);
+        check(s.thirst > 60f, "drink restores thirst: " + s.thirst);
+        check(s.foodStock == 0 && s.waterStock == 0, "eat/drink consume stock");
+
+        // 没食物时吃无效
+        float noFoodHunger = s.hunger;
+        s.requestEat();
+        s.update(1f / 60f);
+        check(s.hunger <= noFoodHunger, "no food, no hunger restore: " + s.hunger);
+
+        // 饥饿/口渴归零持续扣生命
+        GameEngine starve = new GameEngine();
+        starve.startNewRun();
+        starve.items.clear();
+        starve.hunger = 0f;
+        starve.thirst = 0f;
+        starve.playerHealth = 100f;
+        starve.update(1f);
+        check(starve.playerHealth < 100f, "zero hunger/thirst drains health: " + starve.playerHealth);
+
+        // 驾驶时捡食物/水（库存 +1）
+        GameEngine foodCar = new GameEngine();
+        foodCar.startNewRun();
+        foodCar.items.clear();
+        foodCar.foodStock = 0;
+        foodCar.waterStock = 0;
+        GameEngine.Item canFood = new GameEngine.Item();
+        canFood.type = GameEngine.ITEM_FOOD;
+        canFood.x = foodCar.carX;
+        canFood.z = 0f;
+        foodCar.items.add(canFood);
+        GameEngine.Item bot = new GameEngine.Item();
+        bot.type = GameEngine.ITEM_WATER;
+        bot.x = foodCar.carX;
+        bot.z = 0f;
+        foodCar.items.add(bot);
+        foodCar.update(1f / 60f);
+        check(foodCar.foodStock == 1, "car picks up food: " + foodCar.foodStock);
+        check(foodCar.waterStock == 1, "car picks up water: " + foodCar.waterStock);
+
+        // 步行捡食物/水
+        GameEngine foodFoot = new GameEngine();
+        foodFoot.startNewRun();
+        foodFoot.requestToggleVehicle();
+        foodFoot.update(1f / 60f);
+        foodFoot.items.clear();
+        foodFoot.foodStock = 0;
+        GameEngine.Item walkCan = new GameEngine.Item();
+        walkCan.type = GameEngine.ITEM_FOOD;
+        walkCan.x = foodFoot.footX;
+        walkCan.z = foodFoot.footZ;
+        foodFoot.items.add(walkCan);
+        foodFoot.update(1f / 60f);
+        check(foodFoot.foodStock == 1, "on foot picks up food: " + foodFoot.foodStock);
+
+        // 库存满时不再加（上限 5）
+        GameEngine cap = new GameEngine();
+        cap.startNewRun();
+        cap.items.clear();
+        cap.foodStock = GameEngine.STOCK_MAX;
+        GameEngine.Item capCan = new GameEngine.Item();
+        capCan.type = GameEngine.ITEM_FOOD;
+        capCan.x = cap.carX;
+        capCan.z = 0f;
+        cap.items.add(capCan);
+        cap.update(1f / 60f);
+        check(cap.foodStock == GameEngine.STOCK_MAX, "stock capped at max: " + cap.foodStock);
+        check(cap.items.isEmpty(), "full-stock food still picked up and removed");
+
+        // 食物/水会随里程生成
+        GameEngine spawn = new GameEngine();
+        spawn.startNewRun();
+        spawn.items.clear();
+        spawn.distance = 0f;
+        GameEngine.Item canSpawn = new GameEngine.Item();
+        canSpawn.type = GameEngine.ITEM_FOOD;
+        canSpawn.x = spawn.carX;
+        canSpawn.z = -80f;
+        spawn.items.add(canSpawn);
+        GameEngine.Item botSpawn = new GameEngine.Item();
+        botSpawn.type = GameEngine.ITEM_WATER;
+        botSpawn.x = spawn.carX;
+        botSpawn.z = -80f;
+        spawn.items.add(botSpawn);
+        spawn.update(1f / 60f);
+        boolean hasFood = false, hasWater = false;
+        for (GameEngine.Item it : spawn.items) {
+            if (it.type == GameEngine.ITEM_FOOD) hasFood = true;
+            if (it.type == GameEngine.ITEM_WATER) hasWater = true;
+        }
+        check(hasFood && hasWater, "food and water spawn ahead");
+
+        // 饥饿归零扣血 → 最终倒下
+        GameEngine dead = new GameEngine();
+        dead.startNewRun();
+        dead.items.clear();
+        dead.hunger = 0f;
+        dead.thirst = 0f;
+        dead.playerHealth = 0.1f;
+        dead.update(1f);
+        check(dead.state == GameEngine.STATE_OVER, "starving player falls");
+
+        // 重开重置生存状态
+        GameEngine reset = new GameEngine();
+        reset.startNewRun();
+        reset.hunger = 10f;
+        reset.thirst = 10f;
+        reset.foodStock = 0;
+        reset.waterStock = 0;
+        reset.requestStart();
+        reset.consumeStartRequest();
+        reset.startNewRun();
+        check(reset.hunger == GameEngine.HUNGER_MAX && reset.thirst == GameEngine.THIRST_MAX,
+                "restart resets hunger/thirst");
+        check(reset.foodStock == 1 && reset.waterStock == 1, "restart resets stock");
+
         System.out.println("DoomEngineSmokeTest OK");
     }
 }

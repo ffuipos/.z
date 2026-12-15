@@ -20,6 +20,8 @@ public class GameEngine {
     public static final int ITEM_ZOMBIE = 3;
     public static final int ITEM_CACHE = 4;
     public static final int ITEM_MEDKIT = 5;
+    public static final int ITEM_FOOD = 6;
+    public static final int ITEM_WATER = 7;
 
     public static final float ROAD_HALF = 4.5f;
     public static final float CAR_LIMIT = 25.0f;
@@ -28,6 +30,9 @@ public class GameEngine {
     public static final float FUEL_MAX = 100f;
     public static final float HEALTH_MAX = 100f;
     public static final float PLAYER_HEALTH_MAX = 100f;
+    public static final float HUNGER_MAX = 100f;
+    public static final float THIRST_MAX = 100f;
+    public static final int STOCK_MAX = 5;
 
     // 昼夜循环：一天 3 分钟，timeOfDay 0=日出，0.25=正午，0.5=日落，0.75=午夜
     public static final float DAY_LENGTH = 180f;
@@ -66,6 +71,10 @@ public class GameEngine {
     public volatile float fuel = 60f;
     public volatile float health = HEALTH_MAX;
     public volatile float playerHealth = PLAYER_HEALTH_MAX;
+    public volatile float hunger = HUNGER_MAX;
+    public volatile float thirst = THIRST_MAX;
+    public volatile int foodStock = 1;
+    public volatile int waterStock = 1;
     public volatile float distance;
     public volatile int kills;
     public volatile int bestDistance;
@@ -101,6 +110,8 @@ public class GameEngine {
     private volatile boolean toggleVehicleRequested;
     private volatile boolean attackRequested;
     private volatile boolean toggleViewRequested;
+    private volatile boolean eatRequested;
+    private volatile boolean drinkRequested;
 
     private float nextWreckAt;
     private float nextZombieAt;
@@ -108,12 +119,16 @@ public class GameEngine {
     private float nextRepairAt;
     private float nextCacheAt;
     private float nextMedkitAt;
+    private float nextFoodAt;
+    private float nextWaterAt;
 
     public void requestStart() { startRequested = true; }
     public void requestMenu() { menuRequested = true; }
     public void requestToggleVehicle() { toggleVehicleRequested = true; }
     public void requestAttack() { attackRequested = true; }
     public void requestToggleView() { toggleViewRequested = true; }
+    public void requestEat() { eatRequested = true; }
+    public void requestDrink() { drinkRequested = true; }
 
     public boolean consumeStartRequest() {
         boolean b = startRequested;
@@ -142,6 +157,10 @@ public class GameEngine {
         fuel = 60f;
         health = HEALTH_MAX;
         playerHealth = PLAYER_HEALTH_MAX;
+        hunger = HUNGER_MAX;
+        thirst = THIRST_MAX;
+        foodStock = 1;
+        waterStock = 1;
         distance = 0f;
         kills = 0;
         offRoad = false;
@@ -183,6 +202,8 @@ public class GameEngine {
         nextRepairAt = 300f;
         nextCacheAt = 110f;
         nextMedkitAt = 200f;
+        nextFoodAt = 80f;
+        nextWaterAt = 130f;
     }
 
     public void goToMenu() {
@@ -208,6 +229,10 @@ public class GameEngine {
         fuel = 60f;
         health = HEALTH_MAX;
         playerHealth = PLAYER_HEALTH_MAX;
+        hunger = HUNGER_MAX;
+        thirst = THIRST_MAX;
+        foodStock = 1;
+        waterStock = 1;
         distance = 0f;
         kills = 0;
         offRoad = false;
@@ -276,6 +301,29 @@ public class GameEngine {
         }
         runTime += dt;
         timeOfDay = (runTime / DAY_LENGTH) % 1f;
+
+        // 生存：饥饿口渴随时间下降，归零持续扣生命
+        hunger -= dt * 0.30f;
+        thirst -= dt * 0.45f;
+        if (hunger <= 0f) { hunger = 0f; playerHealth -= dt * 2f; }
+        if (thirst <= 0f) { thirst = 0f; playerHealth -= dt * 3f; }
+        if (playerHealth < 0f) playerHealth = 0f;
+        if (eatRequested) {
+            eatRequested = false;
+            if (foodStock > 0 && hunger < HUNGER_MAX) {
+                foodStock--;
+                hunger = Math.min(HUNGER_MAX, hunger + 40f);
+                setMessage("吃下食物：饱食 +40", 1.5f);
+            }
+        }
+        if (drinkRequested) {
+            drinkRequested = false;
+            if (waterStock > 0 && thirst < THIRST_MAX) {
+                waterStock--;
+                thirst = Math.min(THIRST_MAX, thirst + 45f);
+                setMessage("喝水：口渴 +45", 1.5f);
+            }
+        }
 
         if (attackT > 0f) attackT = Math.max(0f, attackT - dt);
         if (attackCooldown > 0f) attackCooldown = Math.max(0f, attackCooldown - dt);
@@ -482,7 +530,8 @@ public class GameEngine {
                     setMessage("丧尸在撕咬你！快反击", 0.8f);
                 }
             } else if (it.type == ITEM_FUEL || it.type == ITEM_REPAIR
-                    || it.type == ITEM_CACHE || it.type == ITEM_MEDKIT) {
+                    || it.type == ITEM_CACHE || it.type == ITEM_MEDKIT
+                    || it.type == ITEM_FOOD || it.type == ITEM_WATER) {
                 float dx = footX - it.x;
                 float dz = footZ - it.z;
                 if (dx * dx + dz * dz <= PICKUP_RADIUS * PICKUP_RADIUS) {
@@ -495,6 +544,20 @@ public class GameEngine {
                     } else if (it.type == ITEM_MEDKIT) {
                         playerHealth = Math.min(PLAYER_HEALTH_MAX, playerHealth + 40f);
                         setMessage("捡到医疗包：生命 +40", 1.8f);
+                    } else if (it.type == ITEM_FOOD) {
+                        if (foodStock < STOCK_MAX) {
+                            foodStock++;
+                            setMessage("捡到罐头：食物 +1", 1.5f);
+                        } else {
+                            setMessage("背包已满，装不下罐头", 1.3f);
+                        }
+                    } else if (it.type == ITEM_WATER) {
+                        if (waterStock < STOCK_MAX) {
+                            waterStock++;
+                            setMessage("捡到水瓶：饮水 +1", 1.5f);
+                        } else {
+                            setMessage("背包已满，装不下水瓶", 1.3f);
+                        }
                     } else {
                         fuel = Math.min(FUEL_MAX, fuel + 20f);
                         health = Math.min(HEALTH_MAX, health + 12f);
@@ -535,6 +598,14 @@ public class GameEngine {
             addItem(ITEM_MEDKIT, pickupX(), aheadZ());
             nextMedkitAt = distance + 220f + rnd.nextFloat() * 160f;
         }
+        if (distance >= nextFoodAt) {
+            addItem(ITEM_FOOD, pickupX(), aheadZ());
+            nextFoodAt = distance + 160f + rnd.nextFloat() * 90f;
+        }
+        if (distance >= nextWaterAt) {
+            addItem(ITEM_WATER, pickupX(), aheadZ());
+            nextWaterAt = distance + 130f + rnd.nextFloat() * 80f;
+        }
     }
 
     private void updateItems(float dt) {
@@ -555,6 +626,24 @@ public class GameEngine {
                     case ITEM_REPAIR:
                         health = Math.min(HEALTH_MAX, health + 24f);
                         setMessage("捡到维修箱：耐久 +24", 1.8f);
+                        items.remove(i);
+                        continue;
+                    case ITEM_FOOD:
+                        if (foodStock < STOCK_MAX) {
+                            foodStock++;
+                            setMessage("捡到罐头：食物 +1", 1.5f);
+                        } else {
+                            setMessage("背包已满，装不下罐头", 1.3f);
+                        }
+                        items.remove(i);
+                        continue;
+                    case ITEM_WATER:
+                        if (waterStock < STOCK_MAX) {
+                            waterStock++;
+                            setMessage("捡到水瓶：饮水 +1", 1.5f);
+                        } else {
+                            setMessage("背包已满，装不下水瓶", 1.3f);
+                        }
                         items.remove(i);
                         continue;
                     case ITEM_ZOMBIE:
