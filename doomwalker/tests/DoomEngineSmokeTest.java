@@ -243,14 +243,43 @@ public class DoomEngineSmokeTest {
         bite.requestToggleVehicle();
         bite.update(1f / 60f);
         bite.items.clear();
-        bite.health = 90f;
+        bite.playerHealth = 90f;
         GameEngine.Item biter = new GameEngine.Item();
         biter.type = GameEngine.ITEM_ZOMBIE;
         biter.x = bite.footX;
         biter.z = bite.footZ;
         bite.items.add(biter);
         bite.update(1f / 30f);
-        check(bite.health < 90f, "on-foot zombie attacks: " + bite.health);
+        check(bite.playerHealth < 90f, "on-foot zombie attacks player health: " + bite.playerHealth);
+
+        // 医疗包恢复角色生命（仅步行拾取）
+        GameEngine med = new GameEngine();
+        med.startNewRun();
+        med.requestToggleVehicle();
+        med.update(1f / 60f);
+        med.items.clear();
+        med.playerHealth = 40f;
+        GameEngine.Item kit = new GameEngine.Item();
+        kit.type = GameEngine.ITEM_MEDKIT;
+        kit.x = med.footX;
+        kit.z = med.footZ;
+        med.items.add(kit);
+        med.update(1f / 60f);
+        check(med.playerHealth == 80f, "medkit restores +40 player health: " + med.playerHealth);
+        check(med.items.isEmpty(), "medkit removed on foot pickup");
+
+        // 医疗包不能被车捡到
+        GameEngine medCar = new GameEngine();
+        medCar.startNewRun();
+        medCar.items.clear();
+        medCar.playerHealth = 40f;
+        GameEngine.Item kit2 = new GameEngine.Item();
+        kit2.type = GameEngine.ITEM_MEDKIT;
+        kit2.x = medCar.carX;
+        kit2.z = medCar.carZ;
+        medCar.items.add(kit2);
+        medCar.update(1f / 60f);
+        check(medCar.playerHealth == 40f, "medkit not collected by car");
 
         // 近战挥击攻击丧尸：两下打死并计入击杀
         GameEngine atk = new GameEngine();

@@ -501,13 +501,18 @@ public class GameRenderer implements GLSurfaceView.Renderer {
         }
     }
 
+    private float worldSideX(float h2, int side) {
+        float x = 6.5f + h2 * 18.5f; // 6.5..25，散布在废土上，避开公路
+        return side < 0 ? -x : x;
+    }
+
     private void drawSide(int n, float z, int side) {
         float h1 = hash(n, side * 7 + 1);
         float h2 = hash(n, side * 7 + 2);
         float h3 = hash(n, side * 7 + 3);
         if (h1 < 0.22f) {
             // 枯树
-            float x = side * (GameEngine.ROAD_HALF + 2.0f + h2 * 7f);
+            float x = worldSideX(h2, side);
             float height = 2.4f + h3 * 2.6f;
             part(null, x, height * 0.5f, z, 0.22f, height, 0.22f, 0xFF3E2B1E, 0, 0, 0, false);
             part(null, x + 0.55f, height * 0.78f, z, 1.2f, 0.14f, 0.16f, 0xFF3E2B1E, 0, 0, 24f, false);
@@ -515,24 +520,24 @@ public class GameRenderer implements GLSurfaceView.Renderer {
             part(null, x + 0.2f, height * 0.9f, z, 0.8f, 0.12f, 0.13f, 0xFF3E2B1E, 0, 0, 55f, false);
         } else if (h1 < 0.47f) {
             // 石块
-            float x = side * (GameEngine.ROAD_HALF + 1.2f + h2 * 7.5f);
+            float x = worldSideX(h2, side);
             float s = 0.6f + h3 * 1.6f;
             part(null, x, s * 0.4f, z, s * 1.4f, s * 0.8f, s * 1.1f, 0xFF655C50,
                     h2 * 20f, h3 * 30f, 0f, false);
         } else if (h1 < 0.62f) {
             // 路旁废弃车辆
-            float x = side * (GameEngine.ROAD_HALF + 2.0f + h2 * 1.6f);
+            float x = worldSideX(h2, side);
             drawStaticWreck(x, z, side * 8f + h3 * 12f, 0.86f);
         } else if (h1 < 0.78f) {
             // 电线杆
-            float x = side * (GameEngine.ROAD_HALF + 1.5f + h2 * 1.8f);
+            float x = worldSideX(h2, side);
             part(null, x, 2.6f, z, 0.18f, 5.2f, 0.18f, 0xFF372B24, 0, 0, 0, false);
             part(null, x, 4.9f, z, 2.2f, 0.14f, 0.14f, 0xFF372B24, 0, 0, 0, false);
             part(null, x - 0.8f, 4.75f, z, 0.12f, 0.4f, 0.12f, 0xFF8D7C64, 0, 0, 0, false);
             part(null, x + 0.8f, 4.75f, z, 0.12f, 0.4f, 0.12f, 0xFF8D7C64, 0, 0, 0, false);
         } else if (h1 < 0.90f) {
             // 沙丘/土堆
-            float x = side * (GameEngine.ROAD_HALF + 8f + h2 * 12f);
+            float x = worldSideX(h2, side);
             float s = 3.0f + h3 * 5f;
             part(null, x, 0.25f, z, s * 2.2f, s * 0.5f, s * 1.6f, 0xFF7B5A3D, 0, 0, 0, false);
         }
@@ -578,6 +583,13 @@ public class GameRenderer implements GLSurfaceView.Renderer {
                 drawStaticWreck(it.x, it.z, 0f, 0.96f);
             } else if (it.type == GameEngine.ITEM_CACHE) {
                 drawSupplyCache(it.x, it.z, bob, it.phase);
+            } else if (it.type == GameEngine.ITEM_MEDKIT) {
+                // 白色医疗箱 + 红十字 + 蓝色信标（恢复角色生命）
+                part(null, it.x, 0.52f + bob, it.z, 0.66f, 0.34f, 0.46f, 0xFFEDEDEA, 0, 0, 0, false);
+                part(null, it.x, 0.52f + bob, it.z - 0.22f, 0.40f, 0.10f, 0.03f, 0xFFD23A30, 0, 0, 0, false);
+                part(null, it.x, 0.52f + bob, it.z - 0.22f, 0.10f, 0.40f, 0.03f, 0xFFD23A30, 0, 0, 0, false);
+                part(null, it.x, 2.30f + bob, it.z, 0.28f, 0.42f, 0.28f, 0xFF5BB8FF,
+                        sceneTime * 120f, 0, 0, false);
             } else {
                 drawZombie(it.x, it.z, it.phase, bob);
             }

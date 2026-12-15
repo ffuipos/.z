@@ -33,7 +33,7 @@ public class HudView extends View {
     private float density;
     private float w, h;
     private int lastState = -1;
-    private String versionName = "0.4.1";
+    private String versionName = "0.5.0";
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -70,9 +70,9 @@ public class HudView extends View {
         density = getResources().getDisplayMetrics().density;
         try {
             versionName = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
-            if (versionName == null) versionName = "0.4.1";
+            if (versionName == null) versionName = "0.5.0";
         } catch (Exception ignored) {
-            versionName = "0.4.1";
+            versionName = "0.5.0";
         }
         setFocusable(true);
         setClickable(true);
@@ -221,11 +221,19 @@ public class HudView extends View {
         drawText(c, "燃油", rx + dp(12f), top + dp(18f), 10f, C_DIM, Paint.Align.LEFT, false);
         drawText(c, (int) engine.fuel + "%", rx + rightW - dp(12f), top + dp(18f), 10f,
                 C_AMBER, Paint.Align.RIGHT, false);
-        drawBar(c, rx + dp(12f), top + dp(51f), rightW - dp(24f), dp(9f),
-                engine.health / GameEngine.HEALTH_MAX, 0xFF9CE287);
-        drawText(c, "车体耐久", rx + dp(12f), top + dp(45f), 10f, C_DIM, Paint.Align.LEFT, false);
-        drawText(c, (int) Math.max(0f, engine.health) + "%", rx + rightW - dp(12f), top + dp(45f), 10f,
-                C_GREEN, Paint.Align.RIGHT, false);
+        if (engine.onFoot) {
+            drawBar(c, rx + dp(12f), top + dp(51f), rightW - dp(24f), dp(9f),
+                    engine.playerHealth / GameEngine.PLAYER_HEALTH_MAX, 0xFFFF8A6B);
+            drawText(c, "生命", rx + dp(12f), top + dp(45f), 10f, C_DIM, Paint.Align.LEFT, false);
+            drawText(c, (int) Math.max(0f, engine.playerHealth) + "%", rx + rightW - dp(12f), top + dp(45f), 10f,
+                    C_RED, Paint.Align.RIGHT, false);
+        } else {
+            drawBar(c, rx + dp(12f), top + dp(51f), rightW - dp(24f), dp(9f),
+                    engine.health / GameEngine.HEALTH_MAX, 0xFF9CE287);
+            drawText(c, "车体耐久", rx + dp(12f), top + dp(45f), 10f, C_DIM, Paint.Align.LEFT, false);
+            drawText(c, (int) Math.max(0f, engine.health) + "%", rx + rightW - dp(12f), top + dp(45f), 10f,
+                    C_GREEN, Paint.Align.RIGHT, false);
+        }
 
         if (engine.messageT > 0f && engine.message != null && !engine.message.isEmpty()) {
             drawPill(c, engine.message, w / 2f, top + ph + dp(24f), 0xD9140F0C, C_BORDER, C_TEXT);

@@ -19,6 +19,7 @@ public class GameEngine {
     public static final int ITEM_WRECK = 2;
     public static final int ITEM_ZOMBIE = 3;
     public static final int ITEM_CACHE = 4;
+    public static final int ITEM_MEDKIT = 5;
 
     public static final float ROAD_HALF = 4.5f;
     public static final float CAR_LIMIT = 25.0f;
@@ -26,6 +27,7 @@ public class GameEngine {
     public static final float OFFROAD_SPEED = 18f;
     public static final float FUEL_MAX = 100f;
     public static final float HEALTH_MAX = 100f;
+    public static final float PLAYER_HEALTH_MAX = 100f;
 
     // 车辆转向（自由驾驶，可掉头）
     public static final float TURN_RATE = 110f; // 度/秒，满速时
@@ -60,6 +62,7 @@ public class GameEngine {
     public volatile float speed;
     public volatile float fuel = 60f;
     public volatile float health = HEALTH_MAX;
+    public volatile float playerHealth = PLAYER_HEALTH_MAX;
     public volatile float distance;
     public volatile int kills;
     public volatile int bestDistance;
@@ -100,6 +103,7 @@ public class GameEngine {
     private float nextFuelAt;
     private float nextRepairAt;
     private float nextCacheAt;
+    private float nextMedkitAt;
 
     public void requestStart() { startRequested = true; }
     public void requestMenu() { menuRequested = true; }
@@ -133,6 +137,7 @@ public class GameEngine {
         speed = 10f;
         fuel = 60f;
         health = HEALTH_MAX;
+        playerHealth = PLAYER_HEALTH_MAX;
         distance = 0f;
         kills = 0;
         offRoad = false;
@@ -172,6 +177,7 @@ public class GameEngine {
         nextFuelAt = 180f;
         nextRepairAt = 300f;
         nextCacheAt = 110f;
+        nextMedkitAt = 200f;
     }
 
     public void goToMenu() {
@@ -196,6 +202,7 @@ public class GameEngine {
         speed = 0f;
         fuel = 60f;
         health = HEALTH_MAX;
+        playerHealth = PLAYER_HEALTH_MAX;
         distance = 0f;
         kills = 0;
         offRoad = false;
@@ -220,17 +227,15 @@ public class GameEngine {
     }
 
     private float laneX() {
-        float[] lanes = {-3.2f, -1.9f, 0f, 1.9f, 3.2f};
-        return lanes[rnd.nextInt(lanes.length)];
+        return (rnd.nextFloat() * 2f - 1f) * 18f; // 散布在废土上，不只公路
     }
 
     private float pickupX() {
-        float[] lanes = {-3.0f, 0f, 3.0f};
-        return lanes[rnd.nextInt(lanes.length)];
+        return (rnd.nextFloat() * 2f - 1f) * 15f;
     }
 
     private float cacheX() {
-        float x = 5.7f + rnd.nextFloat() * 2.3f;
+        float x = 10f + rnd.nextFloat() * 8f;
         return rnd.nextBoolean() ? x : -x;
     }
 
@@ -273,8 +278,10 @@ public class GameEngine {
         int d = (int) distance;
         if (d > bestDistance) bestDistance = d;
 
-        if (health <= 0f) {
-            finish(onFoot ? "在废土上倒下了" : "车辆在废土上报废了");
+        if (playerHealth <= 0f) {
+            finish("在废土上倒下了");
+        } else if (health <= 0f) {
+            finish("车辆在废土上报废了");
         } else if (fuel <= 0f) {
             finish("燃油耗尽，旅程停在这里");
         }
@@ -454,12 +461,13 @@ public class GameEngine {
                     dist = (float) Math.sqrt(dx * dx + dz * dz);
                 }
                 if (dist < 1.05f) {
-                    health -= dt * 15f;
-                    if (health < 0f) health = 0f;
+                    playerHealth -= dt * 15f;
+                    if (playerHealth < 0f) playerHealth = 0f;
                     hitFlash = Math.max(hitFlash, 0.22f);
                     setMessage("丧尸在撕咬你！快反击", 0.8f);
                 }
-            } else if (it.type == ITEM_FUEL || it.type == ITEM_REPAIR || it.type == ITEM_CACHE) {
+            } else if (it.type == ITEM_FUEL || it.type == ITEM_REPAIR
+                    || it.type == ITEM_CACHE || it.type == ITEM_MEDKIT) {
                 float dx = footX - it.x;
                 float dz = footZ - it.z;
                 if (dx * dx + dz * dz <= PICKUP_RADIUS * PICKUP_RADIUS) {
@@ -469,6 +477,9 @@ public class GameEngine {
                     } else if (it.type == ITEM_REPAIR) {
                         health = Math.min(HEALTH_MAX, health + 24f);
                         setMessage("捡到维修箱：耐久 +24", 1.8f);
+                    } else if (it.type == ITEM_MEDKIT) {
+                        playerHealth = Math.min(PLAYER_HEALTH_MAX, playerHealth + 40f);
+                        setMessage("捡到医疗包：生命 +40", 1.8f);
                     } else {
                         fuel = Math.min(FUEL_MAX, fuel + 20f);
                         health = Math.min(HEALTH_MAX, health + 12f);
@@ -505,6 +516,10 @@ public class GameEngine {
             addItem(ITEM_CACHE, cacheX(), aheadZ());
             nextCacheAt = distance + 120f + rnd.nextFloat() * 110f;
         }
+        if (distance >= nextMedkitAt) {
+            addItem(ITEM_MEDKIT, pickupX(), aheadZ());
+            nextMedkitAt = distance + 220f + rnd.nextFloat() * 160f;
+        }
     }
 
     private void updateItems(float dt) {
@@ -512,7 +527,7 @@ public class GameEngine {
             Item it = items.get(i);
             it.phase += dt;
             // 车与物件的世界距离碰撞盒
-            boolean overlap = it.type != ITEM_CACHE
+            boolean overlap = it.type != ITEM_CACHE && it.type != ITEM_MEDKIT
                     && Math.abs(it.x - carX) < 1.42f
                     && Math.abs(it.z - carZ) < 2.25f;
             if (overlap) {
